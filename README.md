@@ -30,8 +30,9 @@ npm i tyfigo
 npx tyfigo init
 ```
 
-This writes `config/app.ts` (the contract), `config/app.config.yaml` and `config/app.production.config.yaml`. Add a schema and
-the environment variables the files use, with Zod, Valibot, ArkType or Effect Schema:
+This writes `config/app.ts` (the contract), `config/app.config.yaml` and `config/app.production.config.yaml`. When Zod,
+Valibot or ArkType is installed, the contract starts with a schema in it. Grow the schema with the config, and declare the
+environment variables the files use (Effect Schema works too):
 
 ```ts
 // config/app.ts
@@ -56,22 +57,22 @@ export default defineConfig({
 ```yaml
 # config/app.config.yaml
 server:
-    host: localhost
-    port: ${PORT:-3000}
+  host: localhost
+  port: ${PORT:-3000}
 database:
-    url: ${DATABASE_URL}
-    pool:
-        max: 5
+  url: ${DATABASE_URL}
+  pool:
+    max: 5
 features: [search]
 ```
 
 ```yaml
 # config/app.production.config.yaml
 server:
-    host: 0.0.0.0
+  host: 0.0.0.0
 database:
-    pool:
-        max: twenty
+  pool:
+    max: twenty
 features: [search, billing]
 ```
 
@@ -172,7 +173,7 @@ const config = await contract.load({
 - Cyclic YAML aliases are rejected, and a file may use at most 100 aliases.
 - Config and `.env` files larger than 1 MiB, and values nested deeper than 64 levels, are rejected.
 - Environment names must match `/^[A-Za-z0-9][A-Za-z0-9_-]*$/`, so `APP_ENV=../../etc` can't pick a file outside the config
-  directory.
+  directory, and `local` is reserved for the local layers.
 
 ## Formats and integrations
 
