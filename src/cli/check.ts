@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 
-import { UsageError } from './contracts.ts';
+import { describeError, UsageError } from './contracts.ts';
 
 import { evaluate, runAsync } from '../contract/evaluate.ts';
 import { processEnv } from '../core/env.ts';
@@ -249,7 +249,7 @@ export const checkContracts = async (
 							line: 1,
 							column: 1,
 							code: 'error',
-							message: redact(error instanceof Error ? error.message : String(error)),
+							message: redact(describeError(error)),
 						},
 					],
 				});

@@ -329,6 +329,31 @@ export default defineConfig({
 		expect(result.status).toBe(1);
 	});
 
+	it('survives a thrown value that throws when printed', async () => {
+		const root = await makeProject({
+			'package.json': '{ "type": "module" }',
+			'config/app.ts': `import { defineConfig } from '${imports.tyfigo}';
+export default defineConfig({
+	file: new URL('./app.config.yaml', import.meta.url),
+	schema: {
+		'~standard': {
+			version: 1,
+			vendor: 'test',
+			get validate() {
+				throw { toString() { throw new Error(process.env.API_KEY); } };
+			},
+		},
+	},
+});
+`,
+			'config/app.config.yaml': 'a: 1\n',
+		});
+		const result = tyfigo(['check', 'config/app.ts'], root, { API_KEY: secret });
+		expect(result.stdout).toContain('The contract threw a value that cannot be printed');
+		expect(result.stdout + result.stderr).not.toContain(secret);
+		expect(result.status).toBe(1);
+	});
+
 	it('strips many unchecked paths in one walk', { timeout: 150_000 }, async () => {
 		const count = 20_000;
 		const root = await makeProject({

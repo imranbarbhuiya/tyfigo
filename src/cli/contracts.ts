@@ -59,6 +59,17 @@ const isContract = (value: unknown): value is ContractData =>
 		typeof value.schema === 'function');
 
 /**
+ * The message of a thrown value, which may be an object whose properties or conversion run the contract's code and throw.
+ */
+export const describeError = (error: unknown): string => {
+	try {
+		return error instanceof Error ? String(error.message) : String(error);
+	} catch {
+		return 'The contract threw a value that cannot be printed';
+	}
+};
+
+/**
  * Why a contract module failed to import, without the error's message: the contract's code runs with the environment loaded,
  * and its message may hold a secret, as an env schema that parses `process.env` when the module loads does. Even reading the
  * error can run the contract's code, so a throw while reading it gives the plainest answer.

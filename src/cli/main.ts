@@ -2,14 +2,16 @@ import { relative } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { checkContracts } from './check.ts';
-import { findContracts, importContract, UsageError } from './contracts.ts';
+import { describeError, findContracts, importContract, UsageError } from './contracts.ts';
 import { envExample } from './env-example.ts';
 import { explainContract } from './explain.ts';
 import { init, initFormats, initSchemas } from './init.ts';
 import { usage } from './usage.ts';
 
+import { processEnv } from '../core/env.ts';
 import { formatPath } from '../core/positions.ts';
 import { formatLocation } from '../core/problems.ts';
+import { createRedactor } from '../core/redact.ts';
 
 import type { CheckResult, Diagnostic, Incomplete } from './check.ts';
 import type { LoadedContract } from './contracts.ts';
@@ -219,7 +221,7 @@ export const main = async (argv: readonly string[], io: Io): Promise<number> => 
 			io.stderr(`tyfigo: ${error.message}\nRun tyfigo --help for usage.\n`);
 			return 2;
 		}
-		io.stderr(`tyfigo: ${error instanceof Error ? error.message : String(error)}\n`);
+		io.stderr(`tyfigo: ${createRedactor(Object.values(processEnv()))(describeError(error))}\n`);
 		return 1;
 	}
 };
