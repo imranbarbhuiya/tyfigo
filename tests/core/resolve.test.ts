@@ -247,7 +247,7 @@ describe('raw layers', () => {
 		expect(
 			resolveConfig(file, { env: { APP_ENV: '../x', NODE_ENV: 'prod' }, environment: 'qa-1_2' }).value,
 		).toEqual({ name: 'qa' });
-		for (const bad of ['../../secret-sentinel', 'a/b', 'a\\b', 'x.y', 'x\n', '-qa', '_qa']) {
+		for (const bad of ['../../secret-sentinel', 'a/b', 'a\\b', 'x.y', 'x\n', '-qa', '_qa', 'local', 'Local']) {
 			for (const options of [
 				{ environment: bad, env: {} },
 				{ env: { APP_ENV: bad } },
@@ -268,7 +268,6 @@ describe('raw layers', () => {
 		['development', 'false', undefined, 'development'],
 		[undefined, '1', undefined, 'base'],
 		['production', undefined, undefined, 'base'],
-		['local', undefined, undefined, 'base'],
 		['production', '1', true, 'local'],
 		['development', undefined, false, 'development'],
 	] as const)('applies local policy for env %s, CI %s and local %s', async (environment, CI, local, name) => {

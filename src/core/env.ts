@@ -35,13 +35,18 @@ export const processEnv = (): EnvVariables => ({ ...process.env });
 export const selectEnvironment = (env: EnvVariables, explicit?: string): string | undefined =>
 	explicit ?? (env.APP_ENV || env.NODE_ENV || undefined);
 
-export const validEnvironment = (environment: string): boolean => /^[A-Za-z0-9][A-Za-z0-9_-]*$/u.test(environment);
+/**
+ * Whether an environment name can name files: letters, digits, hyphens and underscores, starting with a letter or digit, and
+ * not `local`, which names the local layers (`app.local.config.yaml`, `.env.local`).
+ */
+export const validEnvironment = (environment: string): boolean =>
+	/^[A-Za-z0-9][A-Za-z0-9_-]*$/u.test(environment) && environment.toLowerCase() !== 'local';
 
 export const invalidEnvironment = (file: string) =>
 	fileProblem(
 		file,
 		'invalid-environment',
-		'Invalid environment name. Use letters, digits, hyphens and underscores, starting with a letter or digit.',
+		"Invalid environment name. Use letters, digits, hyphens and underscores, starting with a letter or digit. 'local' names the local layers, so it can't be an environment.",
 	);
 
 export const envFileNames = (environment?: string): readonly string[] => {

@@ -16,14 +16,9 @@ export interface LayerFile {
 export const allowLocal = (env: EnvVariables, environment?: string, local?: boolean) =>
 	local ?? (!env.CI && (environment === undefined || environment === 'development'));
 
-/**
- * The name 'local' belongs to the local layer, even when APP_ENV is set to 'local'.
- */
 export const environmentFileName = (baseFile: string, environment?: string): string | undefined => {
 	const name = parseConfigPath(baseFile);
-	if (!name || !environment || !validEnvironment(environment) || environment.toLowerCase() === 'local') {
-		return undefined;
-	}
+	if (!name || !environment || !validEnvironment(environment)) return undefined;
 	return `${name.stem}.${environment}${name.suffix}`;
 };
 
@@ -70,7 +65,7 @@ export const discoverEnvironments = (baseFile: string): string[] => {
 	for (const entry of listDirectory(dirname(baseFile))) {
 		if (!entry.startsWith(`${name.stem}.`) || !entry.endsWith(name.suffix)) continue;
 		const environment = entry.slice(name.stem.length + 1, -name.suffix.length);
-		if (validEnvironment(environment) && environment.toLowerCase() !== 'local') environments.push(environment);
+		if (validEnvironment(environment)) environments.push(environment);
 	}
 	return environments.toSorted((a, b) => a.localeCompare(b));
 };

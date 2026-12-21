@@ -473,12 +473,15 @@ describe('environment boundaries', () => {
 		});
 		vi.stubEnv('TYFIGO_CONFIG_DIR', join(root, 'build'));
 		const file = join(root, 'app.config.yaml');
-		for (const environment of [undefined, 'qa', 'local']) {
+		for (const environment of [undefined, 'qa']) {
 			const result = load(file, { target: 'server', bundle: true, environment, local: true, runtime });
 			expect(result.problems).toEqual([]);
 			expect(result.code).not.toContain(sentinel);
 			expect(result.code).not.toContain('.local.config.yaml');
 		}
+		const local = load(file, { target: 'server', bundle: true, environment: 'local', local: true, runtime });
+		expect(local.problems).toMatchObject([{ code: 'invalid-environment' }]);
+		expect(local.code).not.toContain(sentinel);
 		const result = load(file, { target: 'server', bundle: true, runtime });
 		const deploy = await makeProject({ 'app.config.yaml': 'n: 2\nname: mounted', 'app.qa.config.yaml': 'n: 3' });
 		vi.stubEnv('APP_ENV', 'qa');

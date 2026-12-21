@@ -82,8 +82,9 @@ Names are validated before they become part of a file path. An environment must 
 `APP_ENV=../../etc` is an `invalid-environment` problem rather than a path. With a contract's `environments`, any other name is
 an `unknown-environment` problem.
 
-`local` is reserved for the local layers: `app.local.config.yaml` is always the local layer, and with `APP_ENV=local` no
-environment file applies. With no environment at all, only the base file and the local files (when on) apply.
+`local` is reserved for the local layers: `app.local.config.yaml` is always the local layer, and `APP_ENV=local` (in any
+case) is an `invalid-environment` problem, so it can't read `app.local.local.config.yaml` or `.env.local.local`. With no
+environment at all, only the base file and the local files (when on) apply.
 
 ## Merging
 

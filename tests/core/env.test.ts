@@ -72,6 +72,13 @@ it('skips .env.local in test and disables all discovery on request', async () =>
 	expect(readEnv(file, { env, envFiles: false })).toEqual({ variables: env, files: [], problems: [] });
 });
 
+it("rejects 'local' as an environment, which would read .env.local.local", async () => {
+	const root = await makeProject({ '.env.local.local': 'A=1', '.env': 'A=0' });
+	const result = readEnv(join(root, 'app.config.yaml'), { env: { APP_ENV: 'LOCAL' } });
+	expect(result.files).toEqual([]);
+	expect(result.problems).toMatchObject([{ code: 'invalid-environment' }]);
+});
+
 it('rejects unsafe environment names before looking for dotenv files', async () => {
 	const root = await makeProject({ '.env': 'BAD=secret-sentinel' });
 	const result = readEnv(join(root, 'app.config.yaml'), { env: { APP_ENV: '../../secret-sentinel' } });

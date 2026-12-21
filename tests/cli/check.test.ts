@@ -163,6 +163,18 @@ export default defineConfig({
 		expect(result.status).toBe(0);
 	});
 
+	it("rejects 'local' as an environment", async () => {
+		const root = await makeProject({
+			...fixture,
+			'config/app.ts': contract.replace("environments: ['development', 'production'],", ''),
+		});
+		const result = tyfigo(['check', '--env', 'local'], root);
+		expect(result.stdout).toContain(
+			"config/app.config.yaml:1:1 [invalid-environment] Invalid environment name. Use letters, digits, hyphens and underscores, starting with a letter or digit. 'local' names the local layers, so it can't be an environment.",
+		);
+		expect(result.status).toBe(1);
+	});
+
 	it('reports an environment the contract does not declare', async () => {
 		const root = await makeProject(fixture);
 		const result = tyfigo(['check', '--env', 'staging'], root);
