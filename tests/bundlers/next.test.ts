@@ -202,6 +202,13 @@ describe('withTyfigo', () => {
 		expect(off.compiler).toBeUndefined();
 	});
 
+	it('takes neither target nor local', () => {
+		// @ts-expect-error Next.js picks the target per layer.
+		withTyfigo({}, { target: 'server' });
+		// @ts-expect-error Server bundles and browser builds never read local layers.
+		withTyfigo({}, { local: true });
+	});
+
 	it('keeps the user webpack config and Turbopack rules', () => {
 		const config = withTyfigo({
 			turbopack: { rules: { '*.svg': { loaders: ['svg-loader'], as: '*.js' } } },

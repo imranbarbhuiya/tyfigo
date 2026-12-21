@@ -30,8 +30,18 @@ A literal `$${` is allowed.
 | Rollup                   | Always, unless you pass `target: 'server'` |
 | `Bun.build`              | `target: 'browser'`                        |
 
-Every plugin takes `target: 'browser' | 'server'` to override the detected one (except Next.js, which decides per layer), and
-`environment`, `local`, `dir`, `envFiles` and `runtime`.
+The options each integration takes:
+
+| Integration                                               | Options                                                        |
+| --------------------------------------------------------- | -------------------------------------------------------------- |
+| Vite, Rollup, Rolldown, esbuild, webpack, Rspack, Rsbuild | `target`, `environment`, `local`, `dir`, `envFiles`, `runtime` |
+| Next.js (`withTyfigo`)                                    | `environment`, `dir`, `envFiles`, `runtime`, `typeCheck`       |
+| Jest (`tyfigo/jest`)                                      | `environment`, `local`, `dir`, `envFiles`, `runtime`           |
+| Bun (`tyfigo/bun`)                                        | `environment`, `dir`, `envFiles`                               |
+
+`target: 'browser' | 'server'` overrides the detected target. Next.js decides per layer, and Bun from `Bun.build`'s
+`target`. `local` only matters where a config resolves when the code runs without a bundle; server bundles and browser builds
+never read local layers, so `withTyfigo` doesn't take it.
 
 ## Split client and server config
 

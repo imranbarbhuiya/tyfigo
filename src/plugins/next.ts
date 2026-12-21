@@ -13,7 +13,11 @@ import { contentMappers } from '../tsconfig.ts';
 import type { TyfigoPluginOptions } from './shared.ts';
 import type { NextConfig } from 'next';
 
-export interface WithTyfigoOptions extends Omit<TyfigoPluginOptions, 'target'> {
+/**
+ * The plugin options without `target`, which Next.js picks per layer, and `local`: server bundles and browser builds never read
+ * local layers.
+ */
+export interface WithTyfigoOptions extends Omit<TyfigoPluginOptions, 'target' | 'local'> {
 	/**
 	 * `next build` type-checks without `--runExternalCode`, which fails with TS18068 when the tsconfig registers content mappers.
 	 * When this is on, Next's own check is turned off and `tsc --noEmit --runExternalCode` runs after the production compile

@@ -17,8 +17,9 @@ export default withTyfigo({});
   the server starts ([Server bundles](/docs/browser-builds#server-bundles)), with `.env` files, `TYFIGO_CONFIG_DIR` and
   environment variables read then too.
 
-Options: `environment` (setting it fixes the server's environment), `local`, `dir`, `envFiles`, `runtime` and `typeCheck`
-(see [Type checking](#type-checking)).
+Options: `environment` (setting it fixes the server's environment), `dir`, `envFiles`, `runtime` and `typeCheck` (see
+[Type checking](#type-checking)). There is no `target`, because Next.js picks it per layer, and no `local`, because server
+bundles and browser builds never read local layers.
 
 ## Server and client config
 
