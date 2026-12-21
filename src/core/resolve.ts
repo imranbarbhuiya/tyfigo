@@ -14,7 +14,7 @@ import { createRedactor } from './redact.ts';
 import type { EnvOptions, EnvVariables } from './env.ts';
 import type { Format } from './formats/index.ts';
 import type { LayerFile } from './layers.ts';
-import type { LocatedSpan, MergeLayer } from './merge.ts';
+import type { LocatedSpan, MergeLayer, MergeOptions } from './merge.ts';
 import type { PlaceholderHooks } from './placeholders.ts';
 import type { Path, Span } from './positions.ts';
 import type { Problem } from './problems.ts';
@@ -33,6 +33,7 @@ export interface ResolveOptions extends EnvOptions {
 	 * Reject new keys and kind changes by default.
 	 */
 	readonly strict?: boolean | undefined;
+	readonly declaredKinds?: MergeOptions['declaredKinds'];
 	/**
 	 * A final partial layer applied before placeholder substitution.
 	 */
@@ -132,7 +133,11 @@ const mergeLayers = (
 			value = layer.value;
 			positions = locate(layer.file, layer.positions);
 		} else if (value !== undefined) {
-			const result = mergeLayer({ value, positions }, layer, { strict: options.strict, sampleAt });
+			const result = mergeLayer({ value, positions }, layer, {
+				strict: options.strict,
+				sampleAt,
+				declaredKinds: options.declaredKinds,
+			});
 			problems.push(...result.problems);
 			value = result.value;
 			positions = result.positions;

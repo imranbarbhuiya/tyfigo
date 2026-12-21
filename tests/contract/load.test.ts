@@ -148,6 +148,26 @@ describe('defineConfig', () => {
 });
 
 describe('env decoders', () => {
+	it('compares layers against the declared output kind without validating overridden variables', async () => {
+		const root = await makeProject({
+			'app.config.yaml': 'port: ${PORT}\ntags: ${TAGS:-none}\nopaque: ${OPAQUE}\n',
+			'app.production.config.yaml': 'port: 80\ntags: [one]\nopaque: true\n',
+		});
+		const contract = defineConfig({ file: join(root, 'app.config.yaml'), env: { ...env, OPAQUE: echo } });
+		const options = { environment: 'production', env: { PORT: 'invalid', OPAQUE: secret }, envFiles: false };
+		expect(contract.loadSync(options)).toEqual({ port: 80, tags: ['one'], opaque: true });
+	});
+
+	it('still rejects a kind change for a declared numeric variable', async () => {
+		const root = await makeProject({ 'app.config.yaml': 'port: ${PORT}\n' });
+		const contract = defineConfig({ file: join(root, 'app.config.yaml'), env });
+		const error = errorOf(() =>
+			contract.loadSync({ env: { PORT: '1' }, envFiles: false, overrides: { port: 'text' } }),
+		);
+		expect(codes(error)).toEqual(['type-mismatch']);
+		expect(error.message).toContain("Expected number at 'port'");
+	});
+
 	it('reports placeholders of undeclared variables', async () => {
 		const root = await makeProject(files);
 		const contract = defineConfig({ file: join(root, 'config/app.config.yaml'), env: { PORT: env.PORT } });

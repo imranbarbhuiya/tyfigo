@@ -13,7 +13,7 @@ import { validateStandard } from '../schema.ts';
 import type { MergedConfig, Path, Problem, ProblemCode, ResolvedConfig } from '../core/index.ts';
 import type { ConfigSchema, ValidateOptions } from '../schema.ts';
 import type { EnvSchemas, ContractLoadOptions } from './types.ts';
-import type { StandardSchemaV1 } from '@standard-schema/spec';
+import type { StandardJSONSchemaV1, StandardSchemaV1 } from '@standard-schema/spec';
 
 /**
  * The runtime fields of a contract. The CLI reads only these, so a contract built by another copy of tyfigo still works.
@@ -99,6 +99,23 @@ const problemAtPath = (merged: MergedConfig, path: Path, code: ProblemCode, mess
 };
 
 /**
+ * Standard Schema's types are erased. Some decoders also expose Standard JSON Schema, which lets us inspect a single
+ * output kind without running the validator for a variable that might be overridden.
+ */
+const outputKind = (schema: ConfigSchema): string | undefined => {
+	if (!('~standard' in schema)) return undefined;
+	const standard: Partial<StandardJSONSchemaV1.Props> = schema['~standard'];
+	try {
+		const type = standard.jsonSchema?.output({ target: 'draft-2020-12' }).type;
+		if (type === 'integer') return 'number';
+		return typeof type === 'string' ? type : undefined;
+	} catch {
+		// A transform may have no JSON Schema representation.
+		return undefined;
+	}
+};
+
+/**
  * Merge and resolve a contract's config, decoding each whole-value placeholder of a declared variable through its schema.
  */
 export function* evaluate(contract: ContractData, options: EvaluateOptions = {}): Steps<Evaluation> {
@@ -130,6 +147,10 @@ export function* evaluate(contract: ContractData, options: EvaluateOptions = {})
 		dir: options.dir,
 		overrides: options.overrides,
 		strict: contract.schema === undefined,
+		declaredKinds:
+			contract.schema === undefined && contract.env
+				? new Map(Object.entries(contract.env).map(([name, schema]) => [name, () => outputKind(schema)]))
+				: undefined,
 	});
 	const decodes: { path: Path; name: string; text: string }[] = [];
 	const unchecked: Path[] = [];

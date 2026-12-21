@@ -122,8 +122,8 @@ export const placeholderReferences = (text: string): PlaceholderReference[] =>
 		name === undefined ? [] : [{ name, operator: operator as PlaceholderReference['operator'], argument }],
 	);
 
-export const isWholePlaceholder = (value: unknown): value is string =>
-	typeof value === 'string' && wholeValuePattern.test(value);
+export const wholePlaceholderName = (value: unknown): string | undefined =>
+	typeof value === 'string' ? wholeValuePattern.exec(value)?.[1] : undefined;
 
 export const typeSample = (value: unknown, format: Format): unknown => {
 	const whole = typeof value === 'string' && wholeValuePattern.exec(value);

@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
 
-import { isPlainObject, isWholePlaceholder, kindOf } from './placeholders.ts';
+import { isPlainObject, kindOf, wholePlaceholderName } from './placeholders.ts';
 import { formatPath, pathKey } from './positions.ts';
 import { problemAt } from './problems.ts';
 
@@ -19,6 +19,13 @@ export interface MergeLayer {
 	readonly value: unknown;
 	readonly positions: PositionMap;
 	readonly source: SourceIndex;
+}
+
+export interface MergeOptions {
+	readonly strict?: boolean | undefined;
+	readonly sampleAt?: (path: Path) => unknown;
+	// An unknown decoder output kind skips the comparison.
+	readonly declaredKinds?: ReadonlyMap<string, () => string | undefined> | undefined;
 }
 
 export interface MergeResult {
@@ -40,7 +47,7 @@ export const locate = (file: string, positions: PositionMap): Map<string, Locate
 export const mergeLayer = (
 	base: { readonly value: unknown; readonly positions: ReadonlyMap<string, LocatedSpan> },
 	layer: MergeLayer,
-	options: { readonly strict?: boolean | undefined; readonly sampleAt?: (path: Path) => unknown } = {},
+	options: MergeOptions = {},
 ): MergeResult => {
 	const positions = new Map(base.positions);
 	const problems: Problem[] = [];
@@ -87,16 +94,19 @@ export const mergeLayer = (
 		}
 
 		const kind = (value: unknown) => {
-			if (isWholePlaceholder(value) && options.sampleAt) {
-				const sample = options.sampleAt(path);
-				// Placeholders produce scalars, never a replacement object or array.
+			const name = wholePlaceholderName(value);
+			if (name !== undefined) {
+				const declared = options.declaredKinds?.get(name);
+				if (declared) return declared();
+				const sample = options.sampleAt?.(path);
+				// Inferred placeholders can only produce scalars.
 				if (!isPlainObject(sample) && !Array.isArray(sample) && sample !== undefined) return kindOf(sample);
 			}
 			return kindOf(value);
 		};
 		const expected = kind(current);
 		const actual = kind(next);
-		if (options.strict !== false && expected !== actual) {
+		if (options.strict !== false && expected !== undefined && actual !== undefined && expected !== actual) {
 			report(
 				path,
 				false,
