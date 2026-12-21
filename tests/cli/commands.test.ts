@@ -208,10 +208,20 @@ describe('a contract that fails to import', () => {
 		}
 	});
 
-	it('shows which module is missing', async () => {
+	it('says a module is missing without naming it, since the name can come from the environment', async () => {
 		const root = await makeProject({ 'config/app.ts': "import 'tyfigo-missing-package';\n" });
-		expect(tyfigo(['check', 'config/app.ts'], root).stderr).toContain(
-			"Cannot find package 'tyfigo-missing-package'",
-		);
+		expect(tyfigo(['check', 'config/app.ts'], root).stderr).toContain(": a module it imports can't be found.");
+	});
+
+	it.each([
+		"const error = new Error(process.env.API_KEY);\nerror.code = 'ERR_MODULE_NOT_FOUND';\nthrow error;\n",
+		'export default new Proxy({}, { get() { throw new Error(process.env.API_KEY); } });\n',
+		'throw new Proxy(new Error(), { getPrototypeOf() { throw new Error(process.env.API_KEY); } });\n',
+	])('hides a secret the contract throws in case %#', async (code) => {
+		const root = await makeProject({ 'config/app.ts': code });
+		const result = tyfigo(['check', 'config/app.ts'], root, { API_KEY: secret });
+		expect(result.stderr).not.toContain(secret);
+		expect(result.stderr).toContain('Cannot import contract');
+		expect(result.status).toBe(2);
 	});
 });

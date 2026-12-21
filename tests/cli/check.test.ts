@@ -304,6 +304,31 @@ export default defineConfig({
 		});
 	});
 
+	it('redacts an error the contract throws outside its schema run', async () => {
+		const root = await makeProject({
+			'package.json': '{ "type": "module" }',
+			'config/app.ts': `import { defineConfig } from '${imports.tyfigo}';
+export default defineConfig({
+	file: new URL('./app.config.yaml', import.meta.url),
+	schema: {
+		'~standard': {
+			version: 1,
+			vendor: 'test',
+			get validate() {
+				throw new Error('bad schema ' + process.env.API_KEY);
+			},
+		},
+	},
+});
+`,
+			'config/app.config.yaml': 'a: 1\n',
+		});
+		const result = tyfigo(['check', 'config/app.ts'], root, { API_KEY: secret });
+		expect(result.stdout).toContain('bad schema [redacted]');
+		expect(result.stdout).not.toContain(secret);
+		expect(result.status).toBe(1);
+	});
+
 	it('strips many unchecked paths in one walk', { timeout: 150_000 }, async () => {
 		const count = 20_000;
 		const root = await makeProject({

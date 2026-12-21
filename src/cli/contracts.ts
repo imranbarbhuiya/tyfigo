@@ -59,26 +59,35 @@ const isContract = (value: unknown): value is ContractData =>
 		typeof value.schema === 'function');
 
 /**
- * Why a contract module failed to import. A missing module's message names only module specifiers and paths, so it is shown.
- * Any other error comes from the contract's own code, which runs with the environment loaded and may have put a secret in the
- * message, as an env schema that parses `process.env` when the module loads does. Only its class is shown.
+ * Why a contract module failed to import, without the error's message: the contract's code runs with the environment loaded,
+ * and its message may hold a secret, as an env schema that parses `process.env` when the module loads does. Even reading the
+ * error can run the contract's code, so a throw while reading it gives the plainest answer.
  */
 const importFailure = (error: unknown, path: string): string => {
-	if (error instanceof Error && 'code' in error && error.code === 'ERR_MODULE_NOT_FOUND') return error.message;
-	const kind = [SyntaxError, TypeError, ReferenceError, RangeError].find((type) => error instanceof type)?.name;
-	return `it threw ${kind ? `a ${kind}` : 'an error'}. The message is hidden because it may hold a secret; import the file directly, as in node ${path}, to see it`;
+	const hint = `The message is hidden because it may hold a secret; import the file directly, as in node ${path}, to see it`;
+	try {
+		if (error instanceof Error && (error as { code?: unknown }).code === 'ERR_MODULE_NOT_FOUND') {
+			return `a module it imports can't be found. ${hint}`;
+		}
+		const kind = [SyntaxError, TypeError, ReferenceError, RangeError].find((type) => error instanceof type)?.name;
+		return `it threw ${kind ? `a ${kind}` : 'an error'}. ${hint}`;
+	} catch {
+		return `it threw an error. ${hint}`;
+	}
 };
 
 export const importContract = async (path: string): Promise<LoadedContract> => {
 	if (!isFile(path)) throw new UsageError(`Cannot find contract ${path}`);
-	let module: { readonly default?: unknown };
+	let contract: LoadedContract | undefined;
 	try {
-		module = (await import(pathToFileURL(path).href)) as { readonly default?: unknown };
+		const { default: value } = (await import(pathToFileURL(path).href)) as { readonly default?: unknown };
+		if (isContract(value)) {
+			const { file, environments, env, schema } = value;
+			contract = { path, file, environments, env, schema };
+		}
 	} catch (error) {
 		throw new UsageError(`Cannot import contract ${path}: ${importFailure(error, path)}`);
 	}
-	const contract = module.default;
-	if (!isContract(contract)) throw new UsageError(`${path} has no default export from defineConfig()`);
-	const { file, environments, env, schema } = contract;
-	return { path, file, environments, env, schema };
+	if (!contract) throw new UsageError(`${path} has no default export from defineConfig()`);
+	return contract;
 };

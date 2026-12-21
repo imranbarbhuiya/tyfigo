@@ -9,6 +9,7 @@ import { readText } from '../core/files.ts';
 import { discoverEnvironments } from '../core/layers.ts';
 import { isPlainObject } from '../core/placeholders.ts';
 import { formatPath, pathKey } from '../core/positions.ts';
+import { createRedactor } from '../core/redact.ts';
 import { toStandardSchema } from '../effect/standard.ts';
 import { sourceOf } from '../runtime/resolve.ts';
 
@@ -221,6 +222,9 @@ export const checkContracts = async (
 	const env: EnvVariables = structural
 		? {}
 		: { ...readEnvFiles(options.envFiles, options.cwd), ...(options.processEnv ? processEnv() : {}) };
+	// An error the steps don't catch, such as one from the contract's own code, may repeat a value it was given or one it
+	// read from the process environment itself.
+	const redact = createRedactor([...Object.values(processEnv()), ...Object.values(env)]);
 	const results: CheckResult[] = [];
 	for (const contract of contracts) {
 		// Without declared environments, structural mode checks each environment file it finds. Resolved mode picks the
@@ -245,7 +249,7 @@ export const checkContracts = async (
 							line: 1,
 							column: 1,
 							code: 'error',
-							message: error instanceof Error ? error.message : String(error),
+							message: redact(error instanceof Error ? error.message : String(error)),
 						},
 					],
 				});
