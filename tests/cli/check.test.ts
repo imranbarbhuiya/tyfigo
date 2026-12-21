@@ -217,6 +217,25 @@ describe('tyfigo check, resolved', () => {
 	});
 });
 
+describe('tyfigo check, contracts from tsconfig.json', () => {
+	it("reads only tyfigo's contracts, through extends", async () => {
+		const root = await makeProject({
+			...fixture,
+			'tsconfig.json': '{ "extends": "./tsconfig.base.json" }',
+			'tsconfig.base.json': JSON.stringify({
+				contentMappers: [
+					{ package: 'other-mapper', options: { contracts: { 'data.yaml': 'config/not-a-contract.ts' } } },
+					{ package: 'tyfigo', options: { contracts: { 'config/app.config.yaml': 'config/app.ts' } } },
+				],
+			}),
+		});
+		const result = tyfigo(['check', '--env', 'production'], root);
+		expect(result.stderr).toBe('');
+		expect(result.stdout).toContain('ok   config/app.ts (production), 3 values unchecked\n');
+		expect(result.status).toBe(0);
+	});
+});
+
 describe('tyfigo check, usage', () => {
 	it('exits 2 without contracts', async () => {
 		const root = await makeProject({ 'package.json': '{}' });

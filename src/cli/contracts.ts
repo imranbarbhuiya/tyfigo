@@ -1,10 +1,9 @@
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { parse } from 'jsonc-parser';
-
-import { isFile, readText } from '../core/files.ts';
+import { isFile } from '../core/files.ts';
 import { isPlainObject } from '../core/placeholders.ts';
+import { contentMappers } from '../tsconfig.ts';
 
 import type { ContractData } from '../contract/evaluate.ts';
 
@@ -23,18 +22,18 @@ export interface LoadedContract extends ContractData {
 }
 
 /**
- * The values of `contentMappers[].options.contracts`, resolved against the tsconfig's directory.
+ * The values of `options.contracts` of tyfigo's `contentMappers` entries, resolved against the directory of the tsconfig that
+ * declares them. Other mappers' options mean something else.
  */
 const tsconfigContracts = (tsconfig: string): string[] => {
-	if (!isFile(tsconfig)) return [];
-	const text = readText(tsconfig).value;
-	const config: unknown = text === undefined ? undefined : parse(text, [], { allowTrailingComma: true });
-	if (!isPlainObject(config) || !Array.isArray(config.contentMappers)) return [];
-	return config.contentMappers.flatMap((mapper: unknown) => {
-		const contracts = isPlainObject(mapper) && isPlainObject(mapper.options) ? mapper.options.contracts : undefined;
+	const declared = contentMappers(tsconfig);
+	if (!declared) return [];
+	return declared.mappers.flatMap((mapper) => {
+		const contracts =
+			mapper.package === 'tyfigo' && isPlainObject(mapper.options) ? mapper.options.contracts : undefined;
 		if (!isPlainObject(contracts)) return [];
 		return Object.values(contracts).flatMap((path) =>
-			typeof path === 'string' ? [resolve(dirname(tsconfig), path)] : [],
+			typeof path === 'string' ? [resolve(dirname(declared.tsconfig), path)] : [],
 		);
 	});
 };
