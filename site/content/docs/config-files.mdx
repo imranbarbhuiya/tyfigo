@@ -24,10 +24,11 @@ A contract's `file` (or a direct import) always names the base file. The other l
 A base file's name can't contain dots: the [content mapper](/docs/type-checking) reads the first part of a name as the base,
 so `my.app.config.yaml` is the `app` layer of `my.config.yaml`. A contract listed in the mapper's `contracts` option can
 still name a dotted base, and its layers type-check against it, but only `contract.load()` can load it: a direct import
-fails at run time with an `unsupported-file` problem. In tsc, any use of its default export is an error that says so:
+fails at run time with an `unsupported-file` problem. In tsc, its default export is a `unique symbol`, so any use of it is an
+error. Read it through `contract.load()`:
 
 ```txt
-index.ts(2,36): error TS2339: Property 'port' does not exist on type '{ readonly "Import through contract.load(): my.app.config.yaml can't be imported directly": never; }'.
+index.ts(2,36): error TS2339: Property 'port' does not exist on type 'unique symbol'.
 ```
 
 Name the base `my-app.config.yaml` when you want to import it directly.

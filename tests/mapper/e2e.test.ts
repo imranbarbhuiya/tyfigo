@@ -951,6 +951,21 @@ export default defineConfig({ file: '/project/app.config.yaml', schema: z.object
 		});
 	});
 
+	it('keeps a dotted base file name with a line break inside its comment', async () => {
+		const name = "my.app\nexport const injected: number = 'x';\n.config.yaml";
+		const result = await typeCheck({
+			files: {
+				'app.ts': contract.replace("'/project/app.config.yaml'", JSON.stringify(`/project/${name}`)),
+				[name]: 'mode: development\nport: 3000\n',
+				'index.ts': 'export {};\n',
+			},
+			include: ['*.ts', '*.yaml'],
+			mappers: [{ package: 'tyfigo', extensions, options: { contracts: { [name]: 'app.ts' } } }],
+			packages: { zod: join(root, 'node_modules/zod') },
+		});
+		expect(result).toEqual({ status: 0, output: [] });
+	});
+
 	it('explains a dotted base file name without a contract', async () => {
 		const result = await typeCheck({
 			files: {

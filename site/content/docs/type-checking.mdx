@@ -123,7 +123,14 @@ config/app.production.config.yaml(8,5): error TS2322: Type 'string' is not assig
 validated output; a direct import of the file is typed as the schema's input.
 
 When a contract maps a dotted base name such as `my.app.config.yaml`, its default export is intentionally unusable as a value.
-Use `contract.load()` to read it. Environment layers import the base's named `TyfigoBase` type internally, so including the base
+Use `contract.load()` to read it. tsc reports a use of it as an error on `unique symbol`, which means "import through
+`contract.load()`":
+
+```txt
+index.ts(2,36): error TS2339: Property 'port' does not exist on type 'unique symbol'.
+```
+
+Environment layers import the base's named `TyfigoBase` type internally, so including the base
 or importing a layer still works.
 
 A whole-value placeholder of a variable the contract doesn't declare is typed by its default, as without a contract:

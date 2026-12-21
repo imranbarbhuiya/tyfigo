@@ -690,12 +690,14 @@ const contractModule = (generator: Generator, value: unknown, file: string, cont
 	if (base !== undefined) {
 		return writer.write('\ndeclare const config: DeepReadonly<Contract>;\nexport default config;\n');
 	}
-	// The runtime loader can't see contracts, so it can't load a dotted base file. Any use of its default export is an error
-	// that says so, while its layers import `TyfigoBase`.
+	// The runtime loader can't see contracts, so it can't load a dotted base file. Any use of its default export is an error,
+	// while its layers import `TyfigoBase`. A type that named contract.load() in the error would be an object or a string,
+	// which more code would accept, so the docs carry that hint.
 	if (parseConfigPath(file)?.stem.includes('.')) {
-		const message = `Import through contract.load(): ${basename(file)} can't be imported directly`;
+		// A line break in the file name would end the comment.
+		const name = basename(file).replaceAll(/[\n\r\u2028\u2029]/gu, ' ');
 		return writer.write(
-			`\nexport type TyfigoBase = DeepReadonly<Contract>;\n// ${message}\ndeclare const config: unique symbol;\nexport default config;\n`,
+			`\nexport type TyfigoBase = DeepReadonly<Contract>;\n// Import through contract.load(): ${name} can't be imported directly\ndeclare const config: unique symbol;\nexport default config;\n`,
 		);
 	}
 	return writer.write('\ndeclare const config: DeepReadonly<Contract>;\n').write(baseExports);
