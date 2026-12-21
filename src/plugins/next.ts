@@ -44,12 +44,11 @@ const tscPath = (projectDir: string) => {
 };
 
 /**
- * Runs `tsc --noEmit --runExternalCode` for the project's tsconfig, and rejects when it reports errors. Resolves without
- * checking when the tsconfig does not exist.
+ * Runs `tsc --noEmit --runExternalCode` for the project's tsconfig, and rejects when it reports errors.
  */
 export const typeCheck = async (projectDir: string, tsconfigPath = 'tsconfig.json'): Promise<void> => {
 	const project = resolve(projectDir, tsconfigPath);
-	if (!existsSync(project)) return;
+	if (!existsSync(project)) throw new Error(`Type check failed: tsconfig not found: ${project}`);
 	const tsc = spawn(process.execPath, [tscPath(projectDir), '--noEmit', '--runExternalCode', '--project', project], {
 		cwd: projectDir,
 		stdio: 'inherit',
@@ -95,7 +94,8 @@ export const withTyfigo = (nextConfig: NextConfig = {}, options: WithTyfigoOptio
 		},
 	};
 	const tsconfigPath = nextConfig.typescript?.tsconfigPath ?? 'tsconfig.json';
-	const hasMappers = hasContentMappers(resolve(projectDir, tsconfigPath));
+	const resolvedTsconfigPath = resolve(projectDir, tsconfigPath);
+	const hasMappers = hasContentMappers(resolvedTsconfigPath);
 	const runTsc = check ?? hasMappers;
 	// Installed for every build: when the mappers sit under the directory Next builds but not under `projectDir`, Next's own
 	// check is still on and fails with TS18068, so say why first.
@@ -107,7 +107,7 @@ export const withTyfigo = (nextConfig: NextConfig = {}, options: WithTyfigoOptio
 				`${built} registers content mappers, but withTyfigo looked for them in ${projectDir}, so Next's own type check is still on and fails on them. Pass the Next project's directory as projectDir, for example withTyfigo(config, { projectDir: import.meta.dirname }).`,
 			);
 		}
-		if (runTsc) await typeCheck(metadata.projectDir, nextConfig.typescript?.tsconfigPath);
+		if (runTsc) await typeCheck(projectDir, resolvedTsconfigPath);
 	};
 	const compiler = { ...nextConfig.compiler, runAfterProductionCompile };
 	if (!hasMappers && !runTsc) return { ...config, compiler };

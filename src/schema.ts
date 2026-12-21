@@ -141,9 +141,9 @@ export const redactedError = (error: unknown, options: ValidateOptions): Error =
 	const { name, code } = error as { name?: unknown; code?: unknown };
 	// Like Error.prototype.name, so that it isn't printed as a property.
 	if (typeof name === 'string') {
-		Object.defineProperty(copy, 'name', { value: name, writable: true, configurable: true });
+		Object.defineProperty(copy, 'name', { value: redactorFor(options)(name), writable: true, configurable: true });
 	}
-	if (typeof code === 'string') Object.assign(copy, { code });
+	if (typeof code === 'string') Object.assign(copy, { code: redactorFor(options)(code) });
 	return copy;
 };
 

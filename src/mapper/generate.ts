@@ -382,7 +382,12 @@ class Generator {
 			const match = wholePlaceholderWithName.exec(value);
 			let text = '(undefined as never)';
 			if (match?.[2] === ':-' && this.contract && !this.contract.base) {
-				text = `(undefined as unknown as ${this.placeholderType(value)})`;
+				const name = match[1] ?? '';
+				const target = path.reduce<string>(
+					(type, segment) => `At<${type}, ${JSON.stringify(segment)}>`,
+					'Contract',
+				);
+				text = `(undefined as unknown as EnvDefault<${JSON.stringify(name)}, Defaulted<${target}, ${this.placeholderType(value)}>, ${JSON.stringify(match[3] ?? '')}>)`;
 			} else if (match?.[2] === ':-' && !this.contract) {
 				// Without a contract, a layer's placeholder reads as the type of the base value at its path.
 				this.defaulted = true;
@@ -416,6 +421,7 @@ class Generator {
 		const writer = new Writer();
 		const { contract } = this;
 		if (!contract) return writer;
+		const contractBase = contract.base;
 		const visit = (item: unknown, path: Path) => {
 			if (typeof item === 'string') {
 				const span = this.positions.get(pathKey(path));
@@ -442,10 +448,21 @@ class Generator {
 							(type, segment) => `At<${type}, ${JSON.stringify(segment)}>`,
 							'Contract',
 						);
-						const fallback = contract.base ? this.placeholderType(item) : 'never';
+						const fallback =
+							whole?.[2] === ':-'
+								? `Defaulted<${target}, ${this.placeholderType(item)}>`
+								: contractBase
+									? this.placeholderType(item)
+									: target;
+						if (whole?.[2] === ':-' && !contractBase) continue;
+						const valueType = whole?.[2] === ':-' ? 'EnvDefault' : 'EnvValue';
+						const valueArguments =
+							valueType === 'EnvDefault'
+								? `${JSON.stringify(name)}, ${fallback}, ${JSON.stringify(whole?.[3] ?? '')}`
+								: `${JSON.stringify(name)}, ${fallback}`;
 						writer
 							.map(
-								`((undefined as unknown as EnvValue<${JSON.stringify(name)}, ${fallback}>) satisfies ${target});`,
+								`((undefined as unknown as ${valueType}<${valueArguments}>) satisfies ${target});`,
 								start,
 								end - start,
 								SpanMapKind.Atom,
@@ -598,7 +615,7 @@ const layerModule = (generator: Generator, value: unknown, file: string, base: s
 const contractPrelude = (contract: string, features: ContractFeatures, inferred: Writer | undefined, base?: string) => {
 	const imports = ['ContractInput', 'DeepPartial', 'DeepReadonly'];
 	if (features.names || features.values) imports.unshift('ContractEnvName');
-	if (features.values) imports.splice(1, 0, 'ContractEnvOutput');
+	if (features.values) imports.splice(1, 0, 'ContractEnvInput', 'ContractEnvOutput');
 	const writer = new Writer()
 		.write('import type contract from ')
 		.map(JSON.stringify(contract), 0, 0, SpanMapKind.Atom)
@@ -611,12 +628,21 @@ const contractPrelude = (contract: string, features: ContractFeatures, inferred:
 		writer.write(
 			'type EnvValue<K extends string, Fallback> = string extends ContractEnvName<typeof contract>\n\t? Fallback\n\t: K extends ContractEnvName<typeof contract>\n\t\t? ContractEnvOutput<typeof contract, K>\n\t\t: never;\n',
 		);
+		// oxlint-disable no-template-curly-in-string
+		writer.write(
+			"type EnvDefault<K extends string, Fallback, D extends string> = string extends ContractEnvName<typeof contract>\n\t? Fallback\n\t: K extends ContractEnvName<typeof contract>\n\t\t? unknown extends ContractEnvInput<typeof contract, K>\n\t\t\t? Fallback\n\t\t\t: [ContractEnvInput<typeof contract, K>] extends [string]\n\t\t\t\t? [ContractEnvOutput<typeof contract, K>] extends [boolean]\n\t\t\t\t\t? D extends 'true' | 'false' | 'yes' | 'no' | 'on' | 'off'\n\t\t\t\t\t\t? ContractEnvOutput<typeof contract, K>\n\t\t\t\t\t\t: ContractEnvInput<typeof contract, K>\n\t\t\t\t\t: [ContractEnvOutput<typeof contract, K>] extends [number]\n\t\t\t\t\t\t? D extends `${number}`\n\t\t\t\t\t\t\t? ContractEnvOutput<typeof contract, K>\n\t\t\t\t\t\t\t: ContractEnvInput<typeof contract, K>\n\t\t\t\t\t\t: ContractEnvOutput<typeof contract, K>\n\t\t\t\t: ContractEnvOutput<typeof contract, K>\n\t\t: never;\n",
+		);
+		// oxlint-enable no-template-curly-in-string
+		writer.write('type Defaulted<T, D> = string extends T ? string : D;\n');
 	}
 	// An optional section's input is `Section | undefined`. Only its object members have keys: keeping `unknown` for the
 	// `undefined` member would widen the whole union to `unknown` and accept anything under the section.
 	if (features.at) {
 		writer.write(
-			'type At<T, K extends PropertyKey> = unknown extends T ? unknown : T extends object ? K extends keyof T ? T[K] : unknown : never;\n',
+			'type AtMember<T, K extends PropertyKey> = T extends object ? K extends keyof T ? T[K] : never : never;\n',
+		);
+		writer.write(
+			'type At<T, K extends PropertyKey> = unknown extends T ? unknown : [AtMember<T, K>] extends [never] ? unknown : AtMember<T, K>;\n',
 		);
 	}
 	writer.write('type Contract = unknown extends Input ? ');
@@ -673,7 +699,7 @@ const contractModule = (generator: Generator, value: unknown, file: string, cont
 	if (parseConfigPath(file)?.stem.includes('.')) {
 		const message = `Import through contract.load(): ${basename(file)} can't be imported directly`;
 		return writer.write(
-			`\nexport type TyfigoBase = DeepReadonly<Contract>;\ndeclare const config: { readonly ${JSON.stringify(message)}: never };\nexport default config;\n`,
+			`\nexport type TyfigoBase = DeepReadonly<Contract>;\n// ${message}\ndeclare const config: unique symbol;\nexport default config;\n`,
 		);
 	}
 	return writer.write('\ndeclare const config: DeepReadonly<Contract>;\n').write(baseExports);

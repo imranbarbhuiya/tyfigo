@@ -80,6 +80,7 @@ For a file whose base has a contract, the mapper imports the contract's types (n
   are errors at their line;
 - types a whole-value placeholder `${PORT}` as the output of `PORT`'s schema in `env`, and checks it against the input type at
   its path;
+- checks a declared variable's default against the decoder input, while keeping the decoded output type for the placeholder;
 - checks every placeholder name against the contract's `env`;
 - types the default export of the config file as the schema's input, deep-readonly.
 
@@ -119,6 +120,10 @@ config/app.production.config.yaml(8,5): error TS2322: Type 'string' is not assig
 
 `port: ${PORT}` is fine: `PORT` decodes to a number. Load the config through the contract (`contract.load()`) to get the
 validated output; a direct import of the file is typed as the schema's input.
+
+When a contract maps a dotted base name such as `my.app.config.yaml`, its default export is intentionally unusable as a value.
+Use `contract.load()` to read it. Environment layers import the base's named `TyfigoBase` type internally, so including the base
+or importing a layer still works.
 
 A whole-value placeholder of a variable the contract doesn't declare is typed by its default, as without a contract:
 `port: ${PORT:-3000}` is a number, and `${PORT}` with no default is a string.

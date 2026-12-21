@@ -27,6 +27,8 @@ export default defineConfig({
 		'api:',
 		'  key: ${API_KEY}',
 		'  url: https://api.example.com',
+		'pin: ${PIN}',
+		'flag: ${FLAG}',
 		'',
 	].join('\n'),
 	'config/app.production.config.yaml': 'server:\n  host: 0.0.0.0\napi:\n  url: https://api.example.org\n',
@@ -61,8 +63,7 @@ describe('tyfigo explain', () => {
 		expect(unset.stdout).not.toContain('value');
 
 		const set = tyfigo(['explain', 'server.port', 'config/app.ts', '--show-values'], root, { PORT: '8080' });
-		// A plain integer is never treated as a secret.
-		expect(set.stdout).toContain('  from         environment variable PORT\n  value        8080\n');
+		expect(set.stdout).toContain('  from         environment variable PORT\n  value        "[redacted]"\n');
 
 		const defaulted = tyfigo(['explain', 'server.port', 'config/app.ts', '--show-values'], root);
 		expect(defaulted.stdout).toContain('  value        3000\n');
@@ -87,6 +88,14 @@ describe('tyfigo explain', () => {
 			].join('\n'),
 		);
 		expect(result.stdout).not.toContain(secret);
+	});
+
+	it('redacts every scalar reached by a set variable in show-values output', async () => {
+		const root = await makeProject(fixture);
+		const pin = tyfigo(['explain', 'pin', 'config/app.ts', '--show-values'], root, { PIN: '4821' });
+		const flag = tyfigo(['explain', 'flag', 'config/app.ts', '--show-values'], root, { FLAG: 'on' });
+		expect(pin.stdout).toContain('  value        "[redacted]"\n');
+		expect(flag.stdout).toContain('  value        "[redacted]"\n');
 	});
 
 	it('exits 1 for a path the config does not have, and 2 without one', async () => {

@@ -101,6 +101,9 @@ A value that is exactly one placeholder of a declared variable (`${PORT}`, `${PO
 by that variable's schema, and the output becomes the value. With `PORT: z.coerce.number().int()`, `port: ${PORT}` is a number.
 For `${PORT:-3000}` with `PORT` unset or empty, the default `'3000'` is decoded.
 
+The content mapper checks a declared variable's default against the decoder's input type. A whole placeholder in a layer keeps
+the decoder's output type, while a numeric default over an inferred string field remains text at run time.
+
 - A placeholder inside a longer string (`url: http://localhost:${PORT}`) is substituted as text and stays a string.
 - A placeholder of a variable that is not in `env` is an `unknown-variable` problem.
 - A value the schema rejects is an `invalid-variable` problem at the placeholder.

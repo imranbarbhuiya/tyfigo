@@ -201,15 +201,34 @@ export default defineConfig({
 			expect(allowed.status).toBe(0);
 		});
 
-		it('says issues may be hidden when the schema throws without the unchecked keys too', async () => {
+		it('reports a checked throw as an error even when the unchecked keys are removed', async () => {
 			const root = await throwingProject(
 				'oops',
 				"api: z.unknown().transform(() => { throw new Error('always'); }),",
 			);
 			const result = tyfigo(['check', 'config/app.ts'], root);
-			expect(result.stdout).toContain(
-				'config/app.ts [incomplete] The schema threw on the partial config: always. Later checks were skipped, so issues may be hidden.\nincomplete config/app.ts (no environment), 1 value unchecked\n',
-			);
+			expect(result.stdout).toContain('config/app.config.yaml:1:1 [error] always\n');
+			expect(result.stdout).toContain('fail config/app.ts (no environment): 1 problem, 1 value unchecked\n');
+			expect(result.status).toBe(1);
+		});
+
+		it('does not let --allow-incomplete hide a throw from a checked value', async () => {
+			const root = await makeProject({
+				'package.json': '{ "type": "module" }',
+				'config/app.ts': `import { defineConfig } from '${imports.tyfigo}';
+import { z } from '${imports.zod}';
+export default defineConfig({
+	file: new URL('./app.config.yaml', import.meta.url),
+	schema: z.object({
+		api: z.object({ url: z.string() }),
+		other: z.string().transform((value) => new URL(value)),
+	}),
+});
+`,
+				'config/app.config.yaml': 'api:\n  url: ${API_URL}\nother: not-a-url\n',
+			});
+			const result = tyfigo(['check', 'config/app.ts', '--allow-incomplete'], root);
+			expect(result.stdout).toContain('config/app.config.yaml:1:1 [error] Invalid URL\n');
 			expect(result.status).toBe(1);
 		});
 	});

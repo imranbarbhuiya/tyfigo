@@ -164,9 +164,10 @@ function* checkSteps(contract: LoadedContract, options: EvaluateOptions): Steps<
 				run = retry;
 				hidden = [...unchecked, ...without];
 				incomplete = { message, skipped: roots };
-			} else {
-				run = { issues: [], thrown: undefined };
-				incomplete = { message, skipped: [] };
+			} else if (retry) {
+				// The throw is independent of the unresolved values. Keep the retry's throw so it becomes an error diagnostic,
+				// even when --allow-incomplete was requested.
+				run = retry;
 			}
 		}
 		if (run.thrown !== undefined) {

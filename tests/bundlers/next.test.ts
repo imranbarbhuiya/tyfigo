@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { copyFile, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -285,6 +285,28 @@ describe('withTyfigo', () => {
 		await expect(typeCheck(repository, join(project, 'tsconfig.json'))).rejects.toThrow(
 			'Type check failed: tsc --noEmit --runExternalCode',
 		);
-		await expect(typeCheck(project, 'missing.json')).resolves.toBeUndefined();
+		await expect(typeCheck(project, 'missing.json')).rejects.toThrow(
+			`Type check failed: tsconfig not found: ${join(project, 'missing.json')}`,
+		);
+	});
+
+	it('passes the configured absolute tsconfig to the post-build check', async () => {
+		const root = await makeProject({
+			'package.json': '{ "type": "module" }',
+			'apps/web/tsconfig.json': JSON.stringify({
+				compilerOptions: { strict: true, noEmit: true, types: [] },
+				files: ['index.ts'],
+			}),
+			'apps/web/index.ts': "export const port: number = 'not-a-number';\n",
+		});
+		await mkdir(join(root, 'node_modules'));
+		await symlink(join(repository, 'node_modules/typescript'), join(root, 'node_modules/typescript'), 'dir');
+		const config = withTyfigo(
+			{ typescript: { tsconfigPath: 'apps/web/tsconfig.json' } },
+			{ projectDir: root, typeCheck: true },
+		);
+		await expect(
+			config.compiler?.runAfterProductionCompile?.({ projectDir: join(root, 'apps/web'), distDir: '.next' }),
+		).rejects.toThrow(`--project ${join(root, 'apps/web/tsconfig.json')}`);
 	});
 });

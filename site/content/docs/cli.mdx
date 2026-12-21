@@ -63,8 +63,9 @@ Without `--dotenv` and `--process-env`, `check` reads no `.env` file and no envi
 
 A parent transform can still throw because an unchecked key is absent. Then the result is incomplete: `check` runs the
 schema again without the top-level keys that hold unchecked values, reports the issues in the rest, and exits 1. If the
-schema throws then too, every later check was skipped and issues may be hidden. Pass `--allow-incomplete` to exit 0 when
-the only failure is an incomplete result.
+schema throws then too, `check` reports that throw as an `error` diagnostic and it remains a failure even with
+`--allow-incomplete`. Pass `--allow-incomplete` to exit 0 only when the only failure is an incomplete result whose retry
+succeeds.
 
 ```txt
 $ tyfigo check config/app.ts
@@ -169,9 +170,9 @@ server.host in config/app.ts (production)
   from         literal value
 ```
 
-An object prints every file it is merged from. `--show-values` adds the resolved value, with each value that holds a secret
-under the [redaction policy](/docs/errors#redaction) shown as `"[redacted]"`. A plain integer such as `PORT=8080` isn't a
-secret, so it is shown.
+An object prints every file it is merged from. `--show-values` adds the resolved value. Every scalar reached by a set
+environment variable is shown as `"[redacted]"`, including short integers and boolean-like values. Literals and defaults
+follow the [redaction policy](/docs/errors#redaction).
 
 ## tyfigo env example
 

@@ -2,6 +2,7 @@ export { defineConfig } from './define.ts';
 export type {
 	ContractDefinition,
 	ContractEnvName,
+	ContractEnvInput,
 	ContractEnvOutput,
 	ContractInput,
 	ContractLoadOptions,

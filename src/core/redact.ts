@@ -6,7 +6,7 @@ const sliceLength = 6;
 
 const notSecret = /^(?:true|false|yes|no|on|off|-?\d+)$/iu;
 const tokenChar = /[\p{L}\p{N}_]/u;
-const quotedRun = new RegExp(`(["'\`])([^"'\`\\n]{${sliceLength},})\\1`, 'gu');
+const quotedRun = new RegExp(`(["'\`])([^"'\`\\n]{${sliceLength},})(?=\\1)`, 'gu');
 
 const variants = (value: string): string[] => {
 	if (value.length < substringLength) return [value, JSON.stringify(value).slice(1, -1)];

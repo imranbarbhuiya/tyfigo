@@ -319,6 +319,96 @@ describe('content mapper', () => {
 		]);
 	});
 
+	it('keeps discriminated union paths narrow when a member lacks the key', async () => {
+		const result = await typeCheck({
+			files: {
+				'app.ts': `import { defineConfig } from 'tyfigo';
+import { z } from 'zod';
+export default defineConfig({
+	file: '/project/app.config.yaml',
+	env: { B: z.boolean() },
+	schema: z.discriminatedUnion('kind', [
+		z.object({ kind: z.literal('pg'), port: z.number() }),
+		z.object({ kind: z.literal('sqlite'), path: z.string() }),
+	]),
+});
+`,
+				'app.config.yaml': 'kind: pg\nport: 3000\n',
+				'app.production.config.yaml': 'port: ${B}\n',
+				'index.ts': "import config from './app.production.config.yaml';\nexport { config };\n",
+			},
+			mappers: [{ package: 'tyfigo', extensions, options: { contracts: { 'app.config.yaml': 'app.ts' } } }],
+			packages: { zod: join(root, 'node_modules/zod') },
+		});
+		expect(result.status).toBe(2);
+		expect(result.output).toEqual([
+			expect.stringMatching(
+				/^app\.production\.config\.yaml\(1,7\): error TS1360: Type 'boolean' does not satisfy the expected type 'number'/u,
+			),
+		]);
+	});
+
+	it('checks declared variable defaults against their input type, including in schemaless bases', async () => {
+		const schema = await typeCheck({
+			files: {
+				'app.ts': `import { defineConfig } from 'tyfigo';
+import { z } from 'zod';
+export default defineConfig({
+	file: '/project/app.config.yaml',
+	env: { B: z.stringbool() },
+	schema: z.object({ on: z.boolean() }),
+});
+`,
+				'app.config.yaml': 'on: ${B:-maybe}\n',
+				'index.ts': "import config from './app.config.yaml';\nexport { config };\n",
+			},
+			mappers: [{ package: 'tyfigo', extensions, options: { contracts: { 'app.config.yaml': 'app.ts' } } }],
+			packages: { zod: join(root, 'node_modules/zod') },
+		});
+		expect(schema.status).toBe(2);
+		expect(schema.output).toEqual([
+			expect.stringMatching(
+				/^app\.config\.yaml\(1,5\): error TS1360: Type 'string' does not satisfy the expected type 'boolean'/u,
+			),
+		]);
+
+		const schemaless = await typeCheck({
+			files: {
+				'app.ts': `import { defineConfig } from 'tyfigo';
+import { z } from 'zod';
+export default defineConfig({ file: '/project/app.config.yaml', env: { B: z.stringbool() } });
+`,
+				'app.config.yaml': 'on: ${B:-maybe}\n',
+				'index.ts': "import config from './app.config.yaml';\nexport { config };\n",
+			},
+			mappers: [{ package: 'tyfigo', extensions, options: { contracts: { 'app.config.yaml': 'app.ts' } } }],
+			packages: { zod: join(root, 'node_modules/zod') },
+		});
+		expect(schemaless.status).toBe(2);
+		expect(schemaless.output).toEqual([
+			expect.stringMatching(
+				/^app\.config\.yaml\(1,5\): error TS1360: Type 'string' does not satisfy the expected type 'boolean'/u,
+			),
+		]);
+	});
+
+	it('keeps numeric defaults as text when a contracted string field receives them in a layer', async () => {
+		const result = await typeCheck({
+			files: {
+				'app.ts': `import { defineConfig } from 'tyfigo';
+import { z } from 'zod';
+export default defineConfig({ file: '/project/app.config.yaml', schema: z.object({ name: z.string() }) });
+`,
+				'app.config.yaml': 'name: api\n',
+				'app.production.config.yaml': 'name: ${NAME:-123}\n',
+				'index.ts': "import config from './app.production.config.yaml';\nexport { config };\n",
+			},
+			mappers: [{ package: 'tyfigo', extensions, options: { contracts: { 'app.config.yaml': 'app.ts' } } }],
+			packages: { zod: join(root, 'node_modules/zod') },
+		});
+		expect(result).toEqual({ status: 0, output: [] });
+	});
+
 	it('types a schema-less whole placeholder through its env decoder', async () => {
 		const result = await typeCheck({
 			files: {
@@ -797,10 +887,24 @@ describe('content mapper', () => {
 			);
 			expect(result).toEqual({
 				status: 2,
-				output: [
-					`index.ts(2,36): error TS2339: Property 'port' does not exist on type '{ readonly "Import through contract.load(): my.app.config.yaml can't be imported directly": never; }'.`,
-				],
+				output: ["index.ts(2,36): error TS2339: Property 'port' does not exist on type 'unique symbol'."],
 			});
+		});
+
+		it('rejects treating a dotted base sentinel as an object value', async () => {
+			const result = await dotted(
+				[
+					"import config from './my.app.config.yaml';",
+					'const use = (value: object) => value;',
+					'// @ts-expect-error dotted bases must be loaded through their contract',
+					'use(config);',
+					'// @ts-expect-error dotted bases must be loaded through their contract',
+					'const copy = { ...config };',
+					'export { copy };',
+					'',
+				].join('\n'),
+			);
+			expect(result).toEqual({ status: 0, output: [] });
 		});
 	});
 

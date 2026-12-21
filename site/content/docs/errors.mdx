@@ -95,7 +95,8 @@ the Effect adapter, `tyfigo check` in text and JSON, and `tyfigo explain --show-
 2. A value of 4 to 7 characters is replaced where it is a whole token: with `PASS=hunt3r`, `received hunt3r` becomes
    `received [redacted]`, but `hunt3rs` is left alone.
 3. A value of 3 or fewer characters, a boolean-like word (`true`, `false`, `yes`, `no`, `on`, `off`) and a plain integer of up
-   to 7 characters are never treated as secrets. `WORKERS=x`, `SHLVL=1`, `CI=true` and `LANG=en` leave messages readable, and
+   to 7 characters are never treated as secrets. Integers with 8 or more characters are redacted like other long values.
+   `WORKERS=x`, `SHLVL=1`, `CI=true` and `LANG=en` leave messages readable, and
    so does a short secret: use 8 or more characters for anything secret.
 4. A string with placeholders counts as a value when at least one set variable was substituted into it, so `token: ${PREFIX}${KEY}`
    and `dsn: user_${PASS}` are redacted as a whole. A value that came only from a default, such as `${PORT:-3000}` with `PORT`

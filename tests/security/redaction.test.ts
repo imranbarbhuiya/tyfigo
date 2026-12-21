@@ -88,7 +88,7 @@ describe('the redaction policy', () => {
 		expect(redact(`got ${short}, not x${short}`)).toBe(`got [redacted], not x${short}`);
 	});
 
-	it('never treats values of 3 characters or less, booleans or plain integers as secrets', () => {
+	it('never treats values of 3 characters or less, booleans or plain integers up to 7 characters as secrets', () => {
 		expect(redact('expected 1 x when true in en, max 1234567')).toBe('expected 1 x when true in en, max 1234567');
 	});
 
@@ -97,6 +97,7 @@ describe('the redaction policy', () => {
 			'received "[redacted]" and \'[redacted]\'',
 		);
 		expect(redact(`received "${long.slice(0, 5)}"`)).toBe(`received "${long.slice(0, 5)}"`);
+		expect(redact(`can't use '${long.slice(0, 6)}'`)).toBe("can't use '[redacted]'");
 	});
 });
 
@@ -198,14 +199,18 @@ describe('loadEnv', () => {
 				validate: () => {
 					throw Object.assign(new Error(`failed ${long}`, { cause: new Error(long) }), {
 						input: long,
-						code: 7,
+						name: long,
+						code: long,
 					});
 				},
 			},
 		} as const;
 		const error = thrown(() => loadEnv(custom, env({ TOKEN: long })));
 		expect((error as Error).message).toBe('failed [redacted]');
-		expect(Object.keys(error as object)).toEqual([]);
+		expect((error as Error).name).toBe('[redacted]');
+		expect((error as Error & { code: string }).code).toBe('[redacted]');
+		expect((error as Error).stack?.split('\n')[0]).toBe('[redacted]: failed [redacted]');
+		expect(Object.keys(error as object)).toEqual(['code']);
 		expectNoSecret(surfaces(error));
 	});
 

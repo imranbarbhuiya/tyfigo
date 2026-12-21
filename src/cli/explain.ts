@@ -84,11 +84,30 @@ const originsOf = (raw: unknown, variables: EnvVariables): string[] => {
 /**
  * The resolved value with each scalar passed through the redaction policy. A scalar that holds a secret becomes `[redacted]`.
  */
-const display = (value: unknown, redact: Redact): unknown => {
-	if (Array.isArray(value)) return value.map((item) => display(item, redact));
-	if (isPlainObject(value)) {
-		return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, display(item, redact)]));
+
+const reachesSetVariable = (raw: unknown, variables: EnvVariables): boolean => {
+	if (typeof raw !== 'string') return false;
+	return placeholderReferences(raw).some(({ name, operator }) => {
+		const value = variables[name];
+		return isSet(variables, name) && !(operator === ':-' && !value) && !(operator === ':?' && !value);
+	});
+};
+
+const display = (value: unknown, raw: unknown, variables: EnvVariables, redact: Redact): unknown => {
+	if (Array.isArray(value)) {
+		return value.map((item, index) =>
+			display(item, Array.isArray(raw) ? raw[index] : undefined, variables, redact),
+		);
 	}
+	if (isPlainObject(value)) {
+		return Object.fromEntries(
+			Object.entries(value).map(([key, item]) => [
+				key,
+				display(item, isPlainObject(raw) ? raw[key] : undefined, variables, redact),
+			]),
+		);
+	}
+	if (reachesSetVariable(raw, variables)) return '[redacted]';
 	const text = typeof value === 'string' ? value : JSON.stringify(value);
 	if (typeof text !== 'string') return value;
 	const safe = redact(text);
@@ -126,5 +145,12 @@ export const explainContract = (
 	};
 	if (!options.showValues) return explanation;
 	const resolved = resolveMerged(merged);
-	return { ...explanation, value: JSON.stringify(display(valueAt(resolved.value, path), resolved.redact), null, 2) };
+	return {
+		...explanation,
+		value: JSON.stringify(
+			display(valueAt(resolved.value, path), valueAt(merged.value, path), merged.variables, resolved.redact),
+			null,
+			2,
+		),
+	};
 };
