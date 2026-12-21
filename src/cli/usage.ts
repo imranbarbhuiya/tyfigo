@@ -5,6 +5,7 @@ Commands:
     --env <name>                Check only this environment (repeatable)
     --dotenv <path>             Resolve variables from this file (repeatable)
     --process-env               Resolve variables from the process environment
+    --allow-incomplete          Exit 0 when the schema throws on unchecked values
     --format text|json          Output format (default: text)
 
   explain <path> [contract...]  Show which file sets a value, and what it overrides
@@ -21,6 +22,7 @@ Commands:
 
 Without --dotenv or --process-env, check is structural: it reads no .env file and no
 environment, substitutes \${NAME:-default} defaults and leaves other values unchecked.
+If the schema throws on the partial config, the result is incomplete and check exits 1.
 
 Without contract paths, contracts come from contentMappers[].options.contracts in
 ./tsconfig.json.

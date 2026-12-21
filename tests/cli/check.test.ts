@@ -67,6 +67,28 @@ const fixture = {
 	'bad.env': `PORT=8080\nDATABASE_URL=postgres://db.internal/app\nTOKEN=${secret}\n`,
 };
 
+/**
+ * A project whose `api` transform throws on the partial config of a structural check, and whose `port` is `port`.
+ */
+const throwingProject = (
+	port: string,
+	schema = 'api: z.object({ url: z.string().optional() }).transform((value) => ({ url: new URL(value.url!) })),',
+) =>
+	makeProject({
+		'package.json': '{ "type": "module" }',
+		'config/app.ts': `import { defineConfig } from '${imports.tyfigo}';
+import { z } from '${imports.zod}';
+export default defineConfig({
+	file: new URL('./app.config.yaml', import.meta.url),
+	schema: z.object({
+${schema}
+port: z.number(),
+	}),
+});
+`,
+		'config/app.config.yaml': `api:\n  url: \${API_URL}\nport: ${port}\n`,
+	});
+
 describe('tyfigo check, structural', () => {
 	it('checks every declared environment without reading .env files or the environment', async () => {
 		const root = await makeProject(fixture);
@@ -140,28 +162,56 @@ export default defineConfig({
 		expect(result.status).toBe(1);
 	});
 
-	it('counts a parent transform throw as unchecked and keeps other diagnostics', async () => {
-		const root = await makeProject({
-			'package.json': '{ "type": "module" }',
-			'config/app.ts': `import { defineConfig } from '${imports.tyfigo}';
-import { z } from '${imports.zod}';
-export default defineConfig({
-	file: new URL('./app.config.yaml', import.meta.url),
-	schema: z.object({
-		api: z.object({ url: z.string() }).transform((value) => { if (!value.url) throw new Error('missing url'); return value; }),
-		port: z.number(),
-	}),
-});
-`,
-			'config/app.config.yaml': 'api:\n  url: ${API_URL}\nport: oops\n',
+	describe('a schema that throws on the partial config', () => {
+		it('is incomplete, and still reports issues outside the throwing key', async () => {
+			const root = await throwingProject('oops');
+			const result = tyfigo(['check', 'config/app.ts'], root);
+			expect(result.stdout).toBe(
+				[
+					'config/app.config.yaml:3:7 [schema] port: Invalid input: expected number, received string',
+					'config/app.ts [incomplete] The schema threw on the partial config: Invalid URL. It was checked again without api, so issues there may be hidden.',
+					'fail config/app.ts (no environment): 1 problem, 1 value unchecked',
+					'Unchecked values come from environment variables without a default. Check them with --dotenv or --process-env.',
+					'',
+				].join('\n'),
+			);
+			expect(result.status).toBe(1);
+			expect(tyfigo(['check', 'config/app.ts', '--allow-incomplete'], root).status).toBe(1);
 		});
-		const result = tyfigo(['check', 'config/app.ts'], root);
-		expect(result.stdout).toContain(
-			'config/app.config.yaml:3:7 [schema] port: Invalid input: expected number, received string',
-		);
-		expect(result.stdout).toContain('1 value unchecked');
-		expect(result.stdout).not.toContain('missing url');
-		expect(result.status).toBe(1);
+
+		it('exits 1 without other issues, and 0 with --allow-incomplete', async () => {
+			const root = await throwingProject('3000');
+			const result = tyfigo(['check', 'config/app.ts'], root);
+			expect(result.stdout).toContain('incomplete config/app.ts (no environment), 1 value unchecked\n');
+			expect(result.status).toBe(1);
+			const allowed = tyfigo(['check', 'config/app.ts', '--allow-incomplete', '--format', 'json'], root);
+			expect(JSON.parse(allowed.stdout)).toEqual({
+				mode: 'structural',
+				ok: true,
+				results: [
+					{
+						contract: 'config/app.ts',
+						environment: null,
+						unchecked: 1,
+						incomplete: { message: 'Invalid URL', skipped: ['api'] },
+						diagnostics: [],
+					},
+				],
+			});
+			expect(allowed.status).toBe(0);
+		});
+
+		it('says issues may be hidden when the schema throws without the unchecked keys too', async () => {
+			const root = await throwingProject(
+				'oops',
+				"api: z.unknown().transform(() => { throw new Error('always'); }),",
+			);
+			const result = tyfigo(['check', 'config/app.ts'], root);
+			expect(result.stdout).toContain(
+				'config/app.ts [incomplete] The schema threw on the partial config: always. Later checks were skipped, so issues may be hidden.\nincomplete config/app.ts (no environment), 1 value unchecked\n',
+			);
+			expect(result.status).toBe(1);
+		});
 	});
 
 	it('strips many unchecked paths in one walk', { timeout: 30_000 }, async () => {
@@ -200,7 +250,15 @@ export default defineConfig({ file: new URL('./app.config.yaml', import.meta.url
 		expect(JSON.parse(result.stdout)).toEqual({
 			mode: 'structural',
 			ok: true,
-			results: [{ contract: 'config/app.ts', environment: 'production', unchecked: 3, diagnostics: [] }],
+			results: [
+				{
+					contract: 'config/app.ts',
+					environment: 'production',
+					unchecked: 3,
+					incomplete: null,
+					diagnostics: [],
+				},
+			],
 		});
 		expect(result.status).toBe(0);
 	});

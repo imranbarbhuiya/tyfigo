@@ -36,7 +36,7 @@ Contracts are loaded with a dynamic `import()`. Node 24 strips TypeScript types 
 ## tyfigo check
 
 ```bash
-tyfigo check [contract...] [--env <name>]... [--dotenv <path>]... [--process-env] [--format text|json]
+tyfigo check [contract...] [--env <name>]... [--dotenv <path>]... [--process-env] [--allow-incomplete] [--format text|json]
 ```
 
 `check` loads each contract and checks every environment in its `environments`, or only the ones given with `--env`
@@ -59,8 +59,24 @@ Without `--dotenv` and `--process-env`, `check` reads no `.env` file and no envi
 - leaves other placeholders unresolved and counts them as unchecked;
 - when nothing else failed, validates with the schema. The unchecked values are left out of what the schema sees, so a
   transform such as `z.string().transform((url) => new URL(url))` never runs on a `${API_URL}` placeholder, and issues at the
-  unchecked paths are skipped. If a parent transform still throws because an unchecked key is absent, that throw is counted
-  with the unchecked values and independent diagnostics remain visible.
+  unchecked paths are skipped.
+
+A parent transform can still throw because an unchecked key is absent. Then the result is incomplete: `check` runs the
+schema again without the top-level keys that hold unchecked values, reports the issues in the rest, and exits 1. If the
+schema throws then too, every later check was skipped and issues may be hidden. Pass `--allow-incomplete` to exit 0 when
+the only failure is an incomplete result.
+
+```txt
+$ tyfigo check config/app.ts
+config/app.config.yaml:3:7 [schema] port: Invalid input: expected number, received string
+config/app.ts [incomplete] The schema threw on the partial config: Invalid URL. It was checked again without api, so issues there may be hidden.
+fail config/app.ts (no environment): 1 problem, 1 value unchecked
+Unchecked values come from environment variables without a default. Check them with --dotenv or --process-env.
+$ tyfigo check config/app.ts --allow-incomplete    # with port: 3000, exits 0
+config/app.ts [incomplete] The schema threw on the partial config: Invalid URL. It was checked again without api, so issues there may be hidden.
+incomplete config/app.ts (no environment), 1 value unchecked
+Unchecked values come from environment variables without a default. Check them with --dotenv or --process-env.
+```
 
 It needs no secrets and doesn't read `TYFIGO_CONFIG_DIR`, so it checks exactly what is in the repository.
 
@@ -93,8 +109,13 @@ Messages follow the [redaction policy](/docs/errors#redaction), in text and in J
 
 ### Output
 
-Each problem is one line, `file:line:column [code] message`, followed by one summary line per contract and environment. The
-code is a [problem code](/docs/errors#problem-codes), `schema` for a schema issue, or `error` when a contract throws.
+Each problem is one line, `file:line:column [code] message`, followed by one summary line per contract and environment:
+`ok`, `fail` or `incomplete`. The code is a [problem code](/docs/errors#problem-codes), `schema` for a schema issue, or `error`
+when a contract throws.
+
+`--format json` gives each result an `incomplete` field: `null`, or the `message` the schema threw and the top-level keys it
+was checked again without (`skipped`, empty when every later check was skipped). `ok` is false for an incomplete result
+unless `--allow-incomplete` is set.
 
 `--format json` prints one report:
 
@@ -107,6 +128,7 @@ code is a [problem code](/docs/errors#problem-codes), `schema` for a schema issu
 			"contract": "config/app.ts",
 			"environment": "production",
 			"unchecked": 1,
+			"incomplete": null,
 			"diagnostics": [
 				{
 					"file": "config/app.production.config.yaml",
@@ -126,7 +148,7 @@ code is a [problem code](/docs/errors#problem-codes), `schema` for a schema issu
 | Code | Meaning                                                            |
 | ---- | ------------------------------------------------------------------ |
 | `0`  | No problems                                                        |
-| `1`  | Problems found, or a command failed                                |
+| `1`  | Problems found, an incomplete result, or a command failed          |
 | `2`  | Usage error: an unknown command or option, or no contract to check |
 
 ## tyfigo explain

@@ -88,7 +88,8 @@ Unchecked values come from environment variables without a default. Check them w
 ```
 
 `DATABASE_URL` has no default, so it stays unchecked until you pass `--dotenv .env` or `--process-env`. The exit code is 0
-when clean, 1 on problems and 2 on usage errors.
+when clean, 1 on problems and 2 on usage errors. A schema that throws on the unchecked values makes the result `incomplete`,
+which also exits 1 unless you pass `--allow-incomplete`.
 
 Load the config in your app:
 

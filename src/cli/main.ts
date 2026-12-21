@@ -11,7 +11,7 @@ import { usage } from './usage.ts';
 import { formatPath } from '../core/positions.ts';
 import { formatLocation } from '../core/problems.ts';
 
-import type { CheckResult, Diagnostic } from './check.ts';
+import type { CheckResult, Diagnostic, Incomplete } from './check.ts';
 import type { LoadedContract } from './contracts.ts';
 import type { InitFormat, InitSchema } from './init.ts';
 import type { ParseArgsOptionsConfig } from 'node:util';
@@ -44,14 +44,24 @@ const oneOf = <T extends string>(value: string | undefined, allowed: readonly T[
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
+const describeIncomplete = ({ message, skipped }: Incomplete) => {
+	const keys = skipped.map((key) => formatPath([key])).join(', ');
+	const rest = keys
+		? `It was checked again without ${keys}, so issues there may be hidden.`
+		: 'Later checks were skipped, so issues may be hidden.';
+	return `The schema threw on the partial config: ${message}. ${rest}`;
+};
+
 const check = async (args: readonly string[], io: Io): Promise<number> => {
 	const { values, positionals } = parse(args, {
 		env: { type: 'string', multiple: true },
 		dotenv: { type: 'string', multiple: true },
 		'process-env': { type: 'boolean' },
+		'allow-incomplete': { type: 'boolean' },
 		format: { type: 'string' },
 	});
 	const format = oneOf(values.format, ['text', 'json'], 'text', '--format');
+	const allowIncomplete = values['allow-incomplete'] ?? false;
 	const contracts = await loadContracts(positionals, io.cwd);
 	const { structural, results } = await checkContracts(contracts, {
 		environments: values.env ?? [],
@@ -60,7 +70,9 @@ const check = async (args: readonly string[], io: Io): Promise<number> => {
 		cwd: io.cwd,
 	});
 	const name = (file: string) => relative(io.cwd, file) || file;
-	const failed = results.some((result) => result.diagnostics.length > 0);
+	const failed = results.some(
+		(result) => result.diagnostics.length > 0 || (result.incomplete !== undefined && !allowIncomplete),
+	);
 	const diagnostic = (item: Diagnostic) => ({ ...item, file: name(item.file) });
 	if (format === 'json') {
 		const report = {
@@ -70,6 +82,7 @@ const check = async (args: readonly string[], io: Io): Promise<number> => {
 				contract: name(result.contract),
 				environment: result.environment ?? null,
 				unchecked: result.unchecked,
+				incomplete: result.incomplete ?? null,
 				diagnostics: result.diagnostics.map(diagnostic),
 			})),
 		};
@@ -80,14 +93,18 @@ const check = async (args: readonly string[], io: Io): Promise<number> => {
 	const summary = (result: CheckResult) => {
 		const target = `${name(result.contract)} (${result.environment ?? 'no environment'})`;
 		const unchecked = result.unchecked > 0 ? `, ${plural(result.unchecked, 'value')} unchecked` : '';
-		return result.diagnostics.length > 0
-			? `fail ${target}: ${plural(result.diagnostics.length, 'problem')}${unchecked}`
-			: `ok   ${target}${unchecked}`;
+		if (result.diagnostics.length > 0) {
+			return `fail ${target}: ${plural(result.diagnostics.length, 'problem')}${unchecked}`;
+		}
+		return result.incomplete ? `incomplete ${target}${unchecked}` : `ok   ${target}${unchecked}`;
 	};
 	let output = '';
 	for (const result of results) {
 		for (const item of result.diagnostics.map(diagnostic)) {
 			output += `${formatLocation(item)} [${item.code}] ${item.message}\n`;
+		}
+		if (result.incomplete) {
+			output += `${name(result.contract)} [incomplete] ${describeIncomplete(result.incomplete)}\n`;
 		}
 		output += `${summary(result)}\n`;
 	}

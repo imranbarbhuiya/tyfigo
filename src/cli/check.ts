@@ -12,10 +12,12 @@ import { formatPath, pathKey } from '../core/positions.ts';
 import { toStandardSchema } from '../effect/standard.ts';
 import { sourceOf } from '../runtime/resolve.ts';
 
-import type { EvaluateOptions, Steps } from '../contract/evaluate.ts';
+import type { EvaluateOptions, Steps, Validation } from '../contract/evaluate.ts';
 import type { EnvVariables } from '../core/env.ts';
 import type { Path, Problem } from '../core/index.ts';
+import type { ValidateOptions } from '../schema.ts';
 import type { LoadedContract } from './contracts.ts';
+import type { StandardSchemaV1 } from '@standard-schema/spec';
 
 export interface Diagnostic {
 	readonly file: string;
@@ -36,6 +38,22 @@ export interface CheckResult {
 	 * Values left unresolved in structural mode.
 	 */
 	readonly unchecked: number;
+	/**
+	 * Set when the schema threw on the partial config of structural mode, so the check is incomplete.
+	 */
+	readonly incomplete: Incomplete | undefined;
+}
+
+export interface Incomplete {
+	/**
+	 * The redacted message of the error the schema threw.
+	 */
+	readonly message: string;
+	/**
+	 * The top-level keys the schema was run again without, so that issues elsewhere are still reported. Empty when the schema
+	 * threw then too, and every issue may be hidden.
+	 */
+	readonly skipped: readonly (string | number)[];
 }
 
 export interface CheckOptions {
@@ -80,57 +98,89 @@ const stripUnchecked = (value: unknown, paths: readonly Path[]): unknown => {
 	return visit(value, []);
 };
 
-const schemaFailure = (error: unknown, thrown: WeakSet<object>) => {
-	const issue = { message: error instanceof Error ? error.message : String(error) };
-	thrown.add(issue);
-	return { issues: [issue] };
-};
+interface SchemaRun {
+	readonly issues: readonly StandardSchemaV1.Issue[];
+	/**
+	 * The message of the error the schema threw, if it threw.
+	 */
+	readonly thrown: string | undefined;
+}
+
+/**
+ * Runs the contract schema, catching a throw instead of letting it end the check.
+ */
+function* runSchema(
+	schema: StandardSchemaV1,
+	value: unknown,
+	options: ValidateOptions,
+): Generator<Validation, SchemaRun, StandardSchemaV1.Result<unknown>> {
+	let thrown: string | undefined;
+	const fail = (error: unknown) => {
+		thrown = error instanceof Error ? error.message : String(error);
+		return { issues: [] };
+	};
+	const guarded: StandardSchemaV1 = {
+		'~standard': {
+			...schema['~standard'],
+			validate(input: unknown) {
+				try {
+					const result = schema['~standard'].validate(input);
+					return 'then' in result ? result.catch(fail) : result;
+				} catch (error) {
+					return fail(error);
+				}
+			},
+		},
+	};
+	const result = yield { schema: guarded, value, options };
+	return { issues: result.issues ?? [], thrown };
+}
+
+const issuePath = (issue: StandardSchemaV1.Issue) =>
+	Array.from(issue.path ?? [], (segment) => (typeof segment === 'object' ? segment.key : segment));
 
 function* checkSteps(contract: LoadedContract, options: EvaluateOptions): Steps<Omit<CheckResult, 'contract'>> {
 	const evaluation = yield* evaluate(contract, options);
 	const diagnostics = evaluation.problems.map(fromProblem);
 	const { resolved, unchecked, environment } = evaluation;
+	let incomplete: Incomplete | undefined;
 	if (contract.schema && resolved && diagnostics.length === 0) {
 		const source = sourceOf(resolved);
-		const thrown = new WeakSet<object>();
 		const schema = toStandardSchema(contract.schema);
-		const guardedSchema = {
-			'~standard': {
-				...schema['~standard'],
-				validate(value: unknown) {
-					try {
-						const result = schema['~standard'].validate(value);
-						return 'then' in result
-							? result.catch((error: unknown) => schemaFailure(error, thrown))
-							: result;
-					} catch (error) {
-						return schemaFailure(error, thrown);
-					}
-				},
-			},
-		} as typeof schema;
-		const result = yield {
-			schema: guardedSchema,
-			// An unresolved placeholder would reach the schema's transforms, which may throw on it (new URL('${API_URL}')).
-			value: stripUnchecked(evaluation.value, unchecked),
-			options: { subject: `config ${contract.file}`, source, redact: resolved.redact },
-		};
-		for (const issue of result.issues ?? []) {
-			if (thrown.has(issue)) {
-				if (unchecked.length > 0) continue;
-				diagnostics.push({
-					file: contract.file,
-					line: 1,
-					column: 1,
-					code: 'error',
-					message: resolved.redact(issue.message),
-				});
-				continue;
+		const validation = { subject: `config ${contract.file}`, source, redact: resolved.redact };
+		// An unresolved placeholder would reach the schema's transforms, which may throw on it (new URL('${API_URL}')).
+		const partial = stripUnchecked(evaluation.value, unchecked);
+		let run = yield* runSchema(schema, partial, validation);
+		let hidden: readonly Path[] = unchecked;
+		if (run.thrown !== undefined && unchecked.length > 0) {
+			// A transform over an unchecked value can throw on the partial config. Run the schema again without the top-level
+			// keys that hold unchecked values, so that issues in the rest are still reported.
+			const message = resolved.redact(run.thrown);
+			const roots = [...new Set(unchecked.flatMap((path) => path.slice(0, 1)))];
+			const without = roots.map((key) => [key]);
+			const retry =
+				roots.length > 0 ? yield* runSchema(schema, stripUnchecked(partial, without), validation) : undefined;
+			if (retry && retry.thrown === undefined) {
+				run = retry;
+				hidden = [...unchecked, ...without];
+				incomplete = { message, skipped: roots };
+			} else {
+				run = { issues: [], thrown: undefined };
+				incomplete = { message, skipped: [] };
 			}
-			const path = Array.from(issue.path ?? [], (segment) =>
-				typeof segment === 'object' ? segment.key : segment,
-			);
-			if (unchecked.some((prefix) => startsWith(path, prefix))) continue;
+		}
+		if (run.thrown !== undefined) {
+			diagnostics.push({
+				file: contract.file,
+				line: 1,
+				column: 1,
+				code: 'error',
+				message: resolved.redact(run.thrown),
+			});
+		}
+		for (const issue of run.issues) {
+			const path = issuePath(issue);
+			if (hidden.some((prefix) => startsWith(path, prefix))) continue;
 			const keys = path.filter((segment) => typeof segment !== 'symbol');
 			const position = source.position(keys);
 			diagnostics.push({
@@ -142,7 +192,7 @@ function* checkSteps(contract: LoadedContract, options: EvaluateOptions): Steps<
 			});
 		}
 	}
-	return { environment, diagnostics, unchecked: unchecked.length };
+	return { environment, diagnostics, unchecked: unchecked.length, incomplete };
 }
 
 const readEnvFiles = (files: readonly string[], cwd: string): Record<string, string> => {
@@ -184,6 +234,7 @@ export const checkContracts = async (
 					contract: contract.path,
 					environment,
 					unchecked: 0,
+					incomplete: undefined,
 					diagnostics: [
 						{
 							file: contract.path,
