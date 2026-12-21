@@ -25,14 +25,19 @@ export interface CliResult {
 /**
  * Runs the real CLI in a child process with only `PATH` and `env` set.
  */
-export const tyfigo = (args: readonly string[], cwd: string, env: Record<string, string> = {}): CliResult => {
+export const tyfigo = (
+	args: readonly string[],
+	cwd: string,
+	env: Record<string, string> = {},
+	timeout = 30_000,
+): CliResult => {
 	// Next.js types NODE_ENV as always set, but the CLI must also run without it.
 	const childEnv: Record<string, string | undefined> = { PATH: processEnv().PATH, ...env };
 	const result = spawnSync(process.execPath, [cli, ...args], {
 		cwd,
 		env: childEnv as NodeJS.ProcessEnv,
 		encoding: 'utf8',
-		timeout: 30_000,
+		timeout,
 	});
 	if (result.error) throw result.error;
 	return { status: result.status, stdout: result.stdout, stderr: result.stderr };

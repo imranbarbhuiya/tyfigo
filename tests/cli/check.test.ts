@@ -316,7 +316,7 @@ export default defineConfig({ file: new URL('./app.config.yaml', import.meta.url
 				Array.from({ length: count }, (_, index) => `key${index}: \${KEY${index}}`).join('\n') + '\n',
 		});
 		const started = performance.now();
-		const result = tyfigo(['check', 'config/app.ts'], root);
+		const result = tyfigo(['check', 'config/app.ts'], root, {}, 120_000);
 		// About 3 s alone; the quadratic version took more than 5 minutes, so the bound leaves room for a loaded machine.
 		expect(performance.now() - started).toBeLessThan(120_000);
 		expect(result.status).toBe(0);
