@@ -1,28 +1,22 @@
 import { join } from 'node:path';
 import process from 'node:process';
 
-import { Effect } from 'effect';
+import { readEnv } from './core/env.ts';
+import { formatLocation } from './core/problems.ts';
+import { createRedactor } from './core/redact.ts';
 
-import { processEnv, readEnv } from './core/env.ts';
-import { validate } from './schema.ts';
+import type { LoadEnvOptions, ValidateOptions } from './schema.ts';
 
-import type { ConfigSchema, LoadEnvOptions } from './schema.ts';
-
-export const decodeEnv = Effect.fn('decodeEnv')(function* <S extends ConfigSchema>(
-	schema: S,
-	options: LoadEnvOptions & { readonly async: boolean; readonly native?: boolean | undefined },
-) {
-	const env = options.env ?? processEnv();
-	const environment = options.environment ?? (env.NODE_ENV || undefined);
-	const result = yield* readEnv(join(options.cwd ?? process.cwd(), '.env'), { environment, env });
-	return yield* validate(schema, result.variables, {
+export const envInput = (options: LoadEnvOptions) => {
+	const result = readEnv(join(options.cwd ?? process.cwd(), '.env'), options);
+	const validation: ValidateOptions = {
 		subject: 'environment variables',
-		async: options.async,
-		native: options.native,
+		redact: createRedactor(Object.values(result.variables)),
 		issues: result.problems.map((problem) => ({
 			path: [],
 			message: problem.message,
-			location: `${problem.file}:${problem.line}:${problem.column}`,
+			location: formatLocation(problem),
 		})),
-	});
-});
+	};
+	return { value: result.variables, validation };
+};

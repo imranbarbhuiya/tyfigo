@@ -1,94 +1,112 @@
 ---
 title: Introduction
-description: Typed, validated application config for TypeScript, built on TypeScript 7.1 content mappers.
+description: Catch configuration mistakes before deployment. Layered config files, a contract, a CI check and an optional TypeScript content mapper.
 icon: BookOpen
 ---
 
-tyfigo lets you import a config file as a module:
+tyfigo catches configuration mistakes before deployment. You keep config in files (`app.config.yaml`,
+`app.production.config.yaml`), fill secrets in with `${PLACEHOLDERS}`, and declare what the config must look like in a
+TypeScript **contract**:
 
-```ts title="src/main.ts"
-import config from '../config/app.config.yaml';
-
-config.server.port; // number
-config.database.url; // string
-```
-
-What you get back is the config for the current environment: `app.config.yaml` merged with `app.production.config.yaml` when
-`NODE_ENV=production`, then with your local overrides, with `${PLACEHOLDERS}` filled in from `.env` files and the real
-environment. The object is deep-frozen.
-
-The type comes from the file. A TypeScript 7.1 [content mapper](https://github.com/microsoft/typescript-go/pull/4712) runs
-inside `tsc` and the editor, so there is no codegen step and no `.d.ts` file to keep in sync. Environment and local files are
-checked against the base file, and a wrong key or value is reported at its line in the YAML.
-
-## Two ways in
-
-1. **Import the file.** `import config from './app.config.yaml'` needs no schema. The type is inferred from the base file and
-   tsc checks every layer against it.
-2. **Add a schema.** `loadConfig(config, schema)` and `loadEnv(schema)` validate with a Standard Schema (Zod, Valibot, ArkType, …)
-   or an Effect Schema, for the rules a file can't express: ranges, URLs, enums, required environment variables.
-
-```ts title="src/main.ts"
-import { loadConfig, loadEnv } from 'tyfigo';
+```ts title="config/app.ts"
+import { defineConfig } from 'tyfigo';
 import { z } from 'zod';
 
-import config from '../config/app.config.yaml';
-
-const Config = z.object({
-	server: z.object({ host: z.string(), port: z.number().int().positive() }),
-	database: z.object({ url: z.url({ protocol: /^postgres$/ }) }),
+export default defineConfig({
+	file: new URL('./app.config.yaml', import.meta.url),
+	environments: ['development', 'test', 'production'],
+	env: { PORT: z.coerce.number().int().positive(), DATABASE_URL: z.url() },
+	schema: z.object({
+		server: z.object({ host: z.string(), port: z.number().int().positive() }),
+		database: z.object({ url: z.string(), pool: z.object({ max: z.number().int().positive() }) }),
+	}),
 });
-
-const settings = loadConfig(config, Config);
-const env = loadEnv(z.object({ NODE_ENV: z.enum(['development', 'production', 'test']).default('development') }));
 ```
+
+Then:
+
+- **`tyfigo check`** merges and validates every environment in CI, with no secrets, and reports each mistake at its line in the
+  config file. See [CLI](/docs/cli).
+- **`contract.load()`** gives your app the merged, validated, deep-frozen config for the environment it runs in. See
+  [Contracts](/docs/contracts).
+- **The content mapper** (optional, TypeScript 7.1) checks every layer against the contract inside `tsc` and your editor. See
+  [Type checking](/docs/type-checking).
+
+## How a config is built
+
+1. The layers merge: `app.config.yaml`, `app.<env>.config.yaml`, then the local files in development, then a
+   [mounted directory](/docs/deploy) if `TYFIGO_CONFIG_DIR` is set, then `overrides`.
+2. Placeholders resolve on the merged value from `.env` files and the environment. A placeholder of a variable declared in
+   `env` is decoded by that variable's schema, so `${PORT}` becomes a number.
+3. The schema validates the result. Every problem is reported with its `file:line:column`, and no message contains a secret.
+
+See [Config files and layering](/docs/config-files) and [Placeholders and .env](/docs/placeholders).
+
+## Other ways in
+
+- **Direct imports.** `import config from './app.config.yaml'` works in Node (`--import tyfigo/register`), Bun, nub, Jest
+  and every bundler plugin, with the same layering and placeholders. Without a contract, layers are checked strictly against
+  the base file. See the runtime and bundler pages in the sidebar.
+- **Low-level helpers.** `loadConfig(value, schema)` and `loadEnv(schema)` validate any value or the environment. See
+  [Schemas](/docs/schemas).
+- **Effect.** `tyfigo/effect` is an [Effect](https://effect.website) adapter. See [Effect](/docs/effect).
 
 ## What it supports
 
-- **Formats:** YAML, TOML, JSONC, JSON5, INI, `.properties` and XML, for files named `*.config.<ext>`. See [Formats](/docs/formats).
-- **Runtimes:** Node 24+ (`--import tyfigo/register`), Bun, nub, and Jest.
-- **Bundlers:** Vite and Vitest, Next.js (webpack and Turbopack), esbuild and tsup, Rollup, Rolldown and tsdown, webpack, Rspack and Rsbuild.
-- **Effect:** `tyfigo/effect` has Effect versions of the loaders, a `ConfigService` helper, layers and a `ConfigProvider`.
+- **Formats:** YAML, TOML, JSONC, JSON5, INI, `.properties` and XML, as `*.config.<ext>` files or in a `.config` folder. See
+  [Formats](/docs/formats).
+- **Schemas:** any [Standard Schema](https://standardschema.dev) (Zod, Valibot, ArkType, …) or Effect Schema.
+- **Runtimes:** Node 24+, Bun, nub, Jest.
+- **Bundlers:** Vite and Vitest, Next.js (webpack and Turbopack), esbuild and tsup, Rollup, Rolldown and tsdown, webpack,
+  Rspack and Rsbuild.
 
 ## tyfigo and Motherload
 
-[Motherload](https://motherload.dev) also imports data files through TypeScript 7.1 content mappers, and the two do different jobs.
+[Motherload](https://motherload.dev) also imports data files through TypeScript 7.1 content mappers. The two do different
+jobs.
 
-|            | Motherload                                                                               | tyfigo                                                                                            |
-| ---------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Purpose    | A general data loader: import a data file and get its contents                           | Application config for the current environment                                                    |
-| Files      | Any `.toml`, `.yaml`, `.jsonc`, `.json5`, `.csv`, `.tsv`, `.md`, `.txt`, `.env` you list | `*.config.{yaml,yml,toml,jsonc,json5,ini,properties,xml}` and the files of a `.config` folder     |
-| Types      | As `as const` would type the data (literal types)                                        | Widened (`number`, `string`, `readonly string[]`), so other environments can change values        |
-| Layering   | One file, one module                                                                     | Base, environment and local files merged; overrides checked against the base                      |
-| `.env`     | Importing a `.env` file sets its variables on `process.env`, typed as strings            | `.env` files supply values to `${VAR}` placeholders and `loadEnv`; `process.env` is never written |
-| Validation | Parse and type errors in tsc; JSON Schema files through the separate dotschema package   | Parse and type errors in tsc, plus Standard Schema or Effect Schema at run time                   |
-| Effect     | No                                                                                       | `tyfigo/effect`                                                                                   |
+|            | Motherload                                                                               | tyfigo                                                                                    |
+| ---------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Purpose    | A static data-file importer: import a data file and get its contents                     | Application config for the environment the app runs in                                    |
+| Files      | Any `.toml`, `.yaml`, `.jsonc`, `.json5`, `.csv`, `.tsv`, `.md`, `.txt`, `.env` you list | `*.config.{yaml,yml,toml,jsonc,json5,ini,properties,xml}` and the files of `.config/`     |
+| Types      | As `as const` would type the data                                                        | The contract's schema input, or widened from the base file without a contract             |
+| Layering   | One file, one module                                                                     | Base, environment, local and mounted files merged                                         |
+| `${VAR}`   | No                                                                                       | Placeholders filled from `.env` files and the environment; `process.env` is never written |
+| Validation | Parse and type errors in tsc                                                             | tsc checks every layer against the contract; a schema validates at run time and in CI     |
 
 They can share a project. TypeScript gives each extension one owner and the longest suffix wins, so tyfigo can own
 `.config.yaml` while Motherload owns `.yaml`:
 
 ```jsonc title="tsconfig.json"
 {
-	"compilerOptions": { "skipLibCheck": true, "types": ["node"] },
+	"contentMappers": [{ "package": "motherload", "extensions": [".yaml", ".toml"] }, { "package": "tyfigo" }],
+}
+```
+
+With a [`.config` folder](/docs/config-files#a-config-directory), give tyfigo `.yaml` only inside it with `include`, and
+Motherload keeps every other `.yaml` file:
+
+```jsonc title="tsconfig.json"
+{
 	"contentMappers": [
-		{ "package": "motherload", "extensions": [".yaml", ".toml"] },
-		{ "package": "tyfigo", "extensions": [".config.yaml", ".config.toml"] },
+		{ "package": "tyfigo", "extensions": [".yaml"], "include": [".config/**/*"] },
+		{ "package": "motherload", "extensions": [".yaml"] },
+		{ "package": "tyfigo" },
 	],
+	"include": ["src", ".config/**/*"],
 }
 ```
 
 Use Motherload for content (a list of team members, a CSV of prices, Markdown posts) and tyfigo for the settings your app
 reads at start-up.
 
-The one layout that doesn't combine with Motherload is a [`.config` directory](/docs/config-files#a-config-directory): typing
-`.config/app.yaml` means giving tyfigo `.yaml` itself, and an extension can only have one mapper.
-
 ## Requirements
 
-- TypeScript `7.1.0-beta` or later, the first release with content mappers.
-- Node 24 or later (tyfigo uses `module.registerHooks`), or Bun.
+- Node 24 or later, or Bun.
+- For the content mapper: TypeScript `^7.1.2`. The runtime and the CLI don't need it.
 
 <Cards>
 	<Card title="Getting started" href="/docs/getting-started" />
-	<Card title="Config files and layering" href="/docs/config-files" />
+	<Card title="Contracts" href="/docs/contracts" />
+	<Card title="CLI" href="/docs/cli" />
 </Cards>

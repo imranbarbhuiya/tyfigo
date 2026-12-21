@@ -19,17 +19,7 @@
 	},
 	"contentMappers": [
 		{
-			"package": "tyfigo",
-			"extensions": [
-				".config.yaml",
-				".config.yml",
-				".config.toml",
-				".config.jsonc",
-				".config.json5",
-				".config.ini",
-				".config.properties",
-				".config.xml"
-			]
+			"package": "tyfigo"
 		}
 	],
 	"include": ["next-env.d.ts", "app", "config", "*.ts", "*.mts", ".next/types/**/*.ts", ".next/dev/types/**/*.ts"],

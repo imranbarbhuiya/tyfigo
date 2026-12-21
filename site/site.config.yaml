@@ -1,5 +1,5 @@
 name: tyfigo
-tagline: Typed, validated app config for TypeScript
+tagline: Catch configuration mistakes before deployment
 github:
   user: imranbarbhuiya
   repo: tyfigo

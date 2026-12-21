@@ -110,12 +110,12 @@ describe.each([
 });
 
 describe('watch files', () => {
-	it('registers every layer and .env file with webpack and Rspack', async () => {
+	it('registers packaged layers with webpack and Rspack', async () => {
 		const fixture = await realpath(await makeFixture());
 		const expected = [
 			join(fixture, 'server.production.config.yaml'),
-			join(fixture, 'server.production.local.config.yaml'),
-			join(fixture, '.env.production'),
+			join(fixture, 'server.staging.config.yaml'),
+			join(fixture, 'server.config.yaml'),
 		];
 		const webpackStats = await run(
 			webpack({ ...options(fixture, 'server', 'node'), plugins: [tyfigoWebpack({ runtime: runtime.path })] }),

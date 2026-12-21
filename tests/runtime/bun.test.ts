@@ -112,7 +112,7 @@ describe('bun --preload tyfigo/bun', () => {
 		});
 		const web = run('bun', ['build.ts', './web.ts'], root);
 		expect(web.status).toBe(0);
-		expect(web.stdout).toContain('title: "Shop (prod)"');
+		expect(web.stdout).toMatch(/"?title"?: "Shop \(prod\)"/u);
 
 		const server = run('bun', ['build.ts', './main.ts'], root);
 		expect(server.status).toBe(1);
@@ -175,4 +175,26 @@ describe('bun --preload tyfigo/bun', () => {
 			[8_080, 2],
 		]);
 	});
+});
+
+it('can import a base provided only at runtime by the mount', async () => {
+	const root = await makeProject({
+		'main.ts': "import config from './config/app.config.yaml'; console.log(JSON.stringify(config))",
+		'mounted/app.config.yaml': 'name: mounted',
+		'mounted/app.qa.config.yaml': 'name: qa',
+	});
+	vi.stubEnv('APP_ENV', 'qa');
+	vi.stubEnv('TYFIGO_CONFIG_DIR', join(root, 'mounted'));
+	const result = run('bun', ['--preload', preload, 'main.ts'], root);
+	expect(result.stderr).toBe('');
+	expect(JSON.parse(result.stdout)).toEqual({ name: 'qa' });
+});
+
+it('rejects an unsafe APP_ENV without reflecting it', async () => {
+	const root = await makeProject(fixture);
+	vi.stubEnv('APP_ENV', '../../sentinel-secret');
+	const result = run('bun', ['--preload', preload, 'main.ts'], root);
+	expect(result.status).toBe(1);
+	expect(result.stderr).toContain('invalid-environment');
+	expect(result.stderr).not.toContain('sentinel-secret');
 });

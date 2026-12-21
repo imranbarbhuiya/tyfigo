@@ -1,0 +1,45 @@
+---
+title: Editor setup
+description: See tyfigo's type errors in VS Code and Cursor with the TypeScript 7 extension.
+icon: Code
+---
+
+Content mappers run in the TypeScript 7 language server, so the editor shows the same errors as
+[`tsc --runExternalCode`](/docs/type-checking), with hover and go to definition across config files and code.
+
+## VS Code and Cursor
+
+1. Install the **TypeScript (Native Preview)** extension, `TypeScriptTeam.native-preview`.
+2. Turn it on and point it at the project's TypeScript, since the extension may bundle an older version:
+
+   ```jsonc title=".vscode/settings.json"
+   {
+   	"js/ts.experimental.useTsgo": true,
+   	"js/ts.tsdk.path": "./node_modules/typescript",
+   }
+   ```
+
+3. **Trust the workspace.** Editors run content mappers only in a trusted workspace, because a mapper runs code from
+   `node_modules`. Allow the extension to use the workspace version of TypeScript when it asks.
+
+## Troubleshooting
+
+### TS18124 on the contentMappers entry
+
+The editor runs a mapper only when its package is in a `node_modules` folder inside a workspace folder you have open. If you
+open a subfolder of a monorepo whose `node_modules` is at the root, or tyfigo is linked from outside the workspace, the
+language server reports `TS18124` on the mapper entry and config imports stay untyped. Open the folder that contains the
+`node_modules` with tyfigo in it, or add it to a multi-root workspace. `tsc` on the command line doesn't have this
+restriction.
+
+### The mapper runs on the editor's Node.js
+
+VS Code starts the mapper with its own Electron build of Node.js, not the `node` on your `PATH`, so it may be older than the
+Node 24 your app runs on. tyfigo's mapper avoids Node 24-only APIs and is tested on Node.js 22 for this reason, so the
+Node 24 requirement applies to the runtime and the CLI, not to the editor.
+
+### No errors in the editor, but tsc reports them
+
+- Check that `js/ts.experimental.useTsgo` is on and the workspace is trusted.
+- Check the TypeScript version the extension uses: content mappers need `^7.1.2`.
+- Restart the TypeScript server after changing `tsconfig.json` or installing tyfigo.

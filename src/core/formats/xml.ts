@@ -1,6 +1,6 @@
 import { parseXml, XmlElement, XmlError, XmlText } from '@rgrove/parse-xml';
 
-import { inferScalar, ParseContext } from './format.ts';
+import { inferScalar, defineFormat, ParseContext, parserMessage } from './format.ts';
 
 import type { Path } from '../positions.ts';
 import type { Format, ParseResult } from './format.ts';
@@ -53,6 +53,7 @@ class XmlWalker {
 	 * and child elements, where a repeated child element becomes an array.
 	 */
 	element(element: XmlElement, path: Path, key: (tag: StartTag) => Range): unknown {
+		if (this.context.tooDeep(path.length, [element.start, element.end])) return undefined;
 		const tag = startTag(this.text, element);
 		const children = element.children.filter((child) => child instanceof XmlElement);
 		const texts = element.children.filter(
@@ -80,6 +81,7 @@ class XmlWalker {
 
 		const groups = Map.groupBy(children, (child) => child.name);
 		for (const [name, group] of groups) {
+			if (!this.context.safeKey(name, startTag(this.text, group[0]!).name)) continue;
 			const childPath = [...path, name];
 			if (group.length === 1) {
 				value[name] = this.element(group[0]!, childPath, (child) => child.name);
@@ -109,14 +111,15 @@ const parse = (text: string, file = ''): ParseResult => {
 		root = document.root!;
 	} catch (error) {
 		if (!(error instanceof XmlError)) throw error;
-		const message = error.message.split('\n')[0]!.replace(/ \(line \d+, column \d+\)$/u, '');
+		const message = parserMessage(error.message, 'Invalid XML', text, error.pos);
 		context.problem([error.pos, error.pos + 1], 'parse-error', message);
 		return context.result(undefined);
 	}
 
 	context.add([], [root.start, root.end], [root.start, root.end]);
+	if (!context.safeKey(root.name, startTag(text, root).name)) return context.result({});
 	const value = new XmlWalker(context).element(root, [root.name], (tag) => tag.name);
 	return context.result({ [root.name]: value });
 };
 
-export const xml: Format = { name: 'xml', parse, parseScalar: inferScalar };
+export const xml: Format = defineFormat({ name: 'xml', parse, parseScalar: inferScalar });

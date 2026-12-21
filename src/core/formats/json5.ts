@@ -1,6 +1,6 @@
 import { getStaticJSONValue, parseJSON, tokenize } from 'jsonc-eslint-parser';
 
-import { ParseContext } from './format.ts';
+import { defineFormat, isStackOverflowMessage, ParseContext, parserMessage } from './format.ts';
 
 import type { Path } from '../positions.ts';
 import type { Format, ParseResult } from './format.ts';
@@ -10,25 +10,34 @@ const syntax = { jsonSyntax: 'JSON5' } as const;
 
 const keyName = (key: AST.JSONProperty['key']) => (key.type === 'JSONIdentifier' ? key.name : String(key.value));
 
-const walk = (context: ParseContext, node: AST.JSONExpression, path: Path) => {
+const walk = (context: ParseContext, node: AST.JSONExpression, path: Path): unknown => {
+	const isCollection = node.type === 'JSONObjectExpression' || node.type === 'JSONArrayExpression';
+	if (isCollection && context.tooDeep(path.length + 1, node.range)) return undefined;
 	if (node.type === 'JSONObjectExpression') {
-		const seen = new Set<string>();
+		const result: Record<string, unknown> = {};
 		for (const property of node.properties) {
 			const name = keyName(property.key);
-			if (seen.has(name)) context.problem(property.key.range, 'duplicate-key', `Duplicate key '${name}'`);
-			seen.add(name);
+			if (!context.safeKey(name, property.key.range)) continue;
+			if (Object.hasOwn(result, name)) {
+				context.problem(property.key.range, 'duplicate-key', `Duplicate key '${name}'`);
+			}
+
 			const childPath = [...path, name];
 			context.add(childPath, property.key.range, property.value.range);
-			walk(context, property.value, childPath);
+			result[name] = walk(context, property.value, childPath);
 		}
+		return result;
 	} else if (node.type === 'JSONArrayExpression') {
+		const items: unknown[] = [];
 		for (const [index, item] of node.elements.entries()) {
 			if (!item) continue;
 			const childPath = [...path, index];
 			context.add(childPath, item.range, item.range);
-			walk(context, item, childPath);
+			items.push(walk(context, item, childPath));
 		}
+		return items;
 	}
+	return getStaticJSONValue(node);
 };
 
 const isEmpty = (text: string) => {
@@ -51,23 +60,25 @@ const parse = (text: string, file = ''): ParseResult => {
 		program = parseJSON(text, syntax);
 	} catch (error) {
 		const { index = 0, message } = error as Error & { index?: number };
-		context.problem([index, index + 1], 'parse-error', message);
+		if (isStackOverflowMessage(message)) context.reportTooDeep([index, index + 1]);
+		else context.problem([index, index + 1], 'parse-error', parserMessage(message, 'Invalid JSON5', text, index));
 		return context.result(undefined);
 	}
 
 	const root = program.body[0].expression;
 	context.add([], root.range, root.range);
-	walk(context, root, []);
-	return context.result(getStaticJSONValue(root));
+	return context.result(walk(context, root, []));
 };
 
 const parseScalar = (text: string): unknown => {
 	try {
-		const value = getStaticJSONValue(parseJSON(text, syntax).body[0].expression);
+		const node = parseJSON(text, syntax).body[0].expression;
+		if (node.type === 'JSONObjectExpression' || node.type === 'JSONArrayExpression') return text;
+		const value = getStaticJSONValue(node);
 		return typeof value === 'number' || typeof value === 'boolean' || value === null ? value : text;
 	} catch {
 		return text;
 	}
 };
 
-export const json5: Format = { name: 'json5', parse, parseScalar };
+export const json5: Format = defineFormat({ name: 'json5', parse, parseScalar });

@@ -1,17 +1,43 @@
 ---
 title: Node
-description: Import config files in Node 24 with --import tyfigo/register.
+description: Load a contract on Node 24, or import config files with --import tyfigo/register.
 ---
 
-`tyfigo/register` adds a module load hook (`module.registerHooks`, Node 24 and later) for every `*.config.*` file tyfigo
-claims. Pass it with `--import`:
+## With a contract
+
+A [contract](/docs/contracts) needs no loader hook. Node 24 runs the TypeScript contract file directly:
+
+```ts title="src/main.ts"
+import contract from '../config/app.ts';
+
+const config = await contract.load();
+
+console.log(JSON.stringify(config));
+```
 
 ```json title="package.json"
 {
 	"type": "module",
 	"scripts": {
-		"start": "node --import tyfigo/register src/main.ts",
+		"start": "node src/main.ts",
+		"check:config": "tyfigo check",
 		"typecheck": "tsc --noEmit --runExternalCode"
+	}
+}
+```
+
+The [node example](https://github.com/imranbarbhuiya/tyfigo/tree/main/examples/node) is a complete project with a contract,
+`tyfigo check` and the content mapper.
+
+## Direct imports
+
+`tyfigo/register` adds a module load hook (`module.registerHooks`, Node 24 and later) for every config file tyfigo reads. Pass
+it with `--import`:
+
+```json title="package.json"
+{
+	"scripts": {
+		"start": "node --import tyfigo/register src/main.ts"
 	}
 }
 ```
@@ -19,34 +45,21 @@ claims. Pass it with `--import`:
 You can also put it in `NODE_OPTIONS="--import tyfigo/register"`.
 
 ```ts title="src/main.ts"
-import { loadConfig, loadEnv } from 'tyfigo';
-import { z } from 'zod';
-
 import config from '../config/app.config.yaml';
 
-const Config = z.object({
-	name: z.string(),
-	server: z.object({ host: z.string(), port: z.number().int().positive() }),
-	database: z.object({
-		url: z.url({ protocol: /^postgres$/ }),
-		pool: z.object({ min: z.number().int(), max: z.number().int() }),
-	}),
-	features: z.array(z.string()),
-});
-
-const Env = z.object({ NODE_ENV: z.enum(['development', 'production', 'test']).default('development') });
-
-const settings = loadConfig(config, Config);
-const env = loadEnv(Env);
-
-console.log(JSON.stringify({ environment: env.NODE_ENV, config: settings }));
+console.log(config.server.port);
 ```
 
-The config is resolved when the import is evaluated: layers, `.env` files next to the config file or in the project root, and
-the environment of the process. Any problem throws a `ConfigModuleError` that lists all of them, and the import fails.
+The config is resolved when the import is first evaluated: the layers, the [mounted directory](/docs/deploy), `.env` files
+next to the config file or in the project root, and the environment of the process. The merge is
+[strict](/docs/config-files#strict-without-a-schema). Any problem throws a `ConfigModuleError` that lists all of them, and the
+import fails.
 
-The [node example](https://github.com/imranbarbhuiya/tyfigo/tree/main/examples/node) is a complete project.
+With `TYFIGO_CONFIG_DIR` set, the hook also resolves an import whose packaged file is missing, so the mounted base can be the
+only copy.
+
+The [config-dir example](https://github.com/imranbarbhuiya/tyfigo/tree/main/examples/config-dir) uses direct imports.
 
 <Callout>
-	`node --watch` doesn't restart when a layer or `.env` file changes yet. Bundler dev servers do watch them.
+	`node --watch` doesn't restart when a layer or `.env` file changes. Bundler dev servers do watch them.
 </Callout>

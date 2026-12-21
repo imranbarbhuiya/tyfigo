@@ -8,6 +8,7 @@ export default defineConfig({
 		'src/effect.browser.ts',
 		'src/runtime/index.ts',
 		'src/mapper.ts',
+		'src/cli.ts',
 		'src/register.ts',
 		'src/bun.ts',
 		'src/plugins/vite.ts',

@@ -47,6 +47,27 @@ jobs:
       - name: Run tests
         run: bun run test
 
+  MapperNode22:
+    name: Mapper e2e (Node.js 22)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Project
+        uses: actions/checkout@v7.0.1
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: latest
+      - name: Use Node.js v22
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 22
+      - name: Install Dependencies
+        run: bun install --frozen-lockfile
+      - name: Build tyfigo
+        run: bun run build
+      - name: Run mapper e2e
+        run: bunx vitest run --maxWorkers=2 tests/mapper/e2e.test.ts
+
   Building:
     name: Compile source code
     runs-on: ubuntu-latest

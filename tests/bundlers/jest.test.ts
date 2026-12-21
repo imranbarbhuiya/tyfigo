@@ -16,7 +16,7 @@ const runtime = useRuntime();
 const transformer = fileURLToPath(new URL('../../src/plugins/jest.ts', import.meta.url));
 const jest = fileURLToPath(new URL('../../node_modules/jest/bin/jest.js', import.meta.url));
 
-const expected = { port: 3_000, secret: 'from-build-machine', name: 'local-server', tier: 'production' };
+const expected = { port: 3_000, secret: 'from-build-machine', name: 'production', tier: 'production' };
 
 const jestConfig = (esm = false) =>
 	JSON.stringify({
@@ -64,12 +64,12 @@ describe('jest', () => {
 		const fixture = await makeProject({
 			...fixtureFiles,
 			'package.json': '{ "name": "fixture" }',
-			'server.local.config.yaml': 'name: local\nextra: true\n',
+			'server.production.config.yaml': 'name: local\nextra: true\n',
 			'config.test.cjs': "require('./server.config.yaml');\n\ntest('config', () => {});\n",
 		});
 		await writeFile(join(fixture, 'jest.config.json'), jestConfig());
 		expect(await runJest(fixture)).toMatch(
-			/server\.local\.config\.yaml:2:1 - 'extra' is not in server\.config\.yaml.*\(unknown-key\)/u,
+			/server\.production\.config\.yaml:2:1 - 'extra' is not in server\.config\.yaml.*\(unknown-key\)/u,
 		);
 	});
 });

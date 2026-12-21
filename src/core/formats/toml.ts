@@ -1,6 +1,6 @@
-import { getStaticTOMLValue, parseTOML } from 'toml-eslint-parser';
+import { parseTOML } from 'toml-eslint-parser';
 
-import { ParseContext } from './format.ts';
+import { defineFormat, isStackOverflowMessage, ParseContext, parserMessage } from './format.ts';
 
 import { pathKey } from '../positions.ts';
 
@@ -12,9 +12,15 @@ type Range = readonly [number, number];
 
 const keyName = (part: AST.TOMLBare | AST.TOMLQuoted) => (part.type === 'TOMLBare' ? part.name : part.value);
 
+// Resolved table paths include numeric segments for arrays of tables.
+const childTable = (parent: Record<string, unknown>, key: string | number, array = false) => {
+	if (!Object.hasOwn(parent, key)) parent[key] = array ? [] : {};
+	return parent[key] as Record<string, unknown>;
+};
+
 class TomlWalker {
 	readonly context: ParseContext;
-	readonly dates: { path: Path; text: string }[] = [];
+	readonly root: Record<string, unknown> = {};
 	readonly #arrayStarts = new Map<string, { key: Range; start: number }>();
 
 	constructor(context: ParseContext) {
@@ -22,19 +28,24 @@ class TomlWalker {
 	}
 
 	table(table: AST.TOMLTable) {
+		if (this.context.tooDeep(table.resolvedKey.length, table.key.range)) return;
 		const parts = table.key.keys;
+		let target = this.root;
 		const path: (string | number)[] = [];
 		let part = 0;
 		for (const [index, segment] of table.resolvedKey.entries()) {
 			path.push(segment);
 			const isLast = index === table.resolvedKey.length - 1;
 			if (typeof segment === 'number') {
+				target = childTable(target, segment);
 				this.context.add([...path], table.key.range, table.range, isLast);
 				continue;
 			}
 
 			const keyRange = parts[part++]?.range ?? table.key.range;
 			const nextIsIndex = typeof table.resolvedKey[index + 1] === 'number';
+			if (!this.context.safeKey(segment, keyRange)) return;
+			target = childTable(target, segment, nextIsIndex);
 			if (nextIsIndex && table.kind === 'array' && index === table.resolvedKey.length - 2) {
 				const id = pathKey(path);
 				const first = this.#arrayStarts.get(id) ?? { key: keyRange, start: table.range[0] };
@@ -43,13 +54,16 @@ class TomlWalker {
 			} else this.context.add([...path], keyRange, isLast ? table.range : [keyRange[0], table.range[1]], isLast);
 		}
 
-		for (const keyValue of table.body) this.keyValue(keyValue, table.resolvedKey);
+		for (const keyValue of table.body) this.keyValue(keyValue, table.resolvedKey, target);
 	}
 
-	keyValue(keyValue: AST.TOMLKeyValue, base: Path) {
+	keyValue(keyValue: AST.TOMLKeyValue, base: Path, target = this.root) {
+		if (this.context.tooDeep(base.length + keyValue.key.keys.length, keyValue.key.range)) return;
 		const path = [...base];
 		for (const [index, part] of keyValue.key.keys.entries()) {
-			path.push(keyName(part));
+			const name = keyName(part);
+			if (!this.context.safeKey(name, part.range)) return;
+			path.push(name);
 			const isLast = index === keyValue.key.keys.length - 1;
 			this.context.add(
 				[...path],
@@ -57,35 +71,28 @@ class TomlWalker {
 				isLast ? keyValue.value.range : [part.range[0], keyValue.range[1]],
 				isLast,
 			);
+			if (isLast) target[name] = this.value(keyValue.value, path);
+			else target = childTable(target, name);
 		}
-
-		this.value(keyValue.value, path);
 	}
 
-	value(node: AST.TOMLContentNode, path: Path) {
-		if (node.type === 'TOMLInlineTable') for (const keyValue of node.body) this.keyValue(keyValue, path);
-		else if (node.type === 'TOMLArray') {
-			for (const [index, item] of node.elements.entries()) {
+	value(node: AST.TOMLContentNode, path: Path): unknown {
+		if (node.type === 'TOMLInlineTable') {
+			const result = {};
+			for (const keyValue of node.body) this.keyValue(keyValue, path, result);
+			return result;
+		}
+		if (node.type === 'TOMLArray') {
+			if (this.context.tooDeep(path.length + 1, node.range)) return undefined;
+			return node.elements.map((item, index) => {
 				const childPath = [...path, index];
 				this.context.add(childPath, item.range, item.range);
-				this.value(item, childPath);
-			}
-		} else if (
-			node.kind !== 'string' &&
-			node.kind !== 'integer' &&
-			node.kind !== 'float' &&
-			node.kind !== 'boolean'
-		) {
-			this.dates.push({ path, text: node.datetime });
+				return this.value(item, childPath);
+			});
 		}
+		return 'datetime' in node ? node.datetime : node.value;
 	}
 }
-
-const setAt = (root: unknown, path: Path, value: unknown) => {
-	let target = root as Record<string | number, unknown>;
-	for (const segment of path.slice(0, -1)) target = target[segment] as Record<string | number, unknown>;
-	target[path.at(-1)!] = value;
-};
 
 const parse = (text: string, file = ''): ParseResult => {
 	const context = new ParseContext(text, file);
@@ -94,10 +101,14 @@ const parse = (text: string, file = ''): ParseResult => {
 		program = parseTOML(text);
 	} catch (error) {
 		const { index = 0, message } = error as Error & { index?: number };
+		if (isStackOverflowMessage(message)) {
+			context.reportTooDeep([index, index + 1]);
+			return context.result(undefined);
+		}
 		context.problem(
 			[index, index + 1],
 			message.startsWith('Defining a key multiple times') ? 'duplicate-key' : 'parse-error',
-			message,
+			parserMessage(message, 'Invalid TOML', text, index),
 		);
 		return context.result(undefined);
 	}
@@ -110,9 +121,7 @@ const parse = (text: string, file = ''): ParseResult => {
 		else walker.keyValue(item, []);
 	}
 
-	const value = getStaticTOMLValue(program);
-	for (const date of walker.dates) setAt(value, date.path, date.text);
-	return context.result(value);
+	return context.result(walker.root);
 };
 
 const parseScalar = (text: string): unknown => {
@@ -127,4 +136,4 @@ const parseScalar = (text: string): unknown => {
 	}
 };
 
-export const toml: Format = { name: 'toml', parse, parseScalar };
+export const toml: Format = defineFormat({ name: 'toml', parse, parseScalar });

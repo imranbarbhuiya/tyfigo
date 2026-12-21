@@ -1,4 +1,4 @@
-import { inferScalar, ParseContext } from './format.ts';
+import { inferScalar, defineFormat, ParseContext } from './format.ts';
 
 import { isPlainObject } from '../placeholders.ts';
 
@@ -132,14 +132,16 @@ class PropertiesParser {
 			else parts.at(-1)!.push(char);
 		}
 		const segments = parts.some((part) => part.length === 0) ? [key] : parts;
+		if (this.context.tooDeep(segments.length, rangeOf(key, 0))) return;
 
 		let target = this.root;
 		const path: string[] = [];
 		for (const [position, segment] of segments.entries()) {
 			const name = segment.map((char) => char.char).join('');
 			const keyRange = rangeOf(segment, 0);
+			if (!this.context.safeKey(name, keyRange)) return;
 			path.push(name);
-			const existing = target[name];
+			const existing = Object.hasOwn(target, name) ? target[name] : undefined;
 			if (position === segments.length - 1) {
 				if (existing !== undefined) {
 					this.context.problem(keyRange, 'duplicate-key', `Duplicate key '${path.join('.')}'`);
@@ -171,4 +173,4 @@ const parse = (text: string, file = ''): ParseResult => {
 	return context.result(context.problems.some((problem) => problem.code === 'parse-error') ? undefined : parser.root);
 };
 
-export const properties: Format = { name: 'properties', parse, parseScalar: inferScalar };
+export const properties: Format = defineFormat({ name: 'properties', parse, parseScalar: inferScalar });

@@ -1,6 +1,5 @@
 import { join } from 'node:path';
 
-import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 
 import { discoverEnvironments, discoverLayers } from '../../src/core/layers.ts';
@@ -16,7 +15,7 @@ describe('discoverLayers', () => {
 			'app.production.local.config.yaml': 'a: 4',
 			'app.staging.config.yaml': 'a: 5',
 		});
-		const layers = await Effect.runPromise(discoverLayers(join(root, 'app.config.yaml'), 'production'));
+		const layers = discoverLayers(join(root, 'app.config.yaml'), 'production', true);
 		expect(layers).toEqual([
 			{ file: join(root, 'app.config.yaml'), kind: 'base' },
 			{ file: join(root, 'app.production.config.yaml'), kind: 'environment' },
@@ -33,11 +32,11 @@ describe('discoverLayers', () => {
 			'app.local.config.toml': 'a = 3',
 		});
 		const base = join(root, 'app.config.toml');
-		expect(await Effect.runPromise(discoverLayers(base))).toEqual([
+		expect(discoverLayers(base, undefined, true)).toEqual([
 			{ file: base, kind: 'base' },
 			{ file: join(root, 'app.local.config.toml'), kind: 'local' },
 		]);
-		expect(await Effect.runPromise(discoverLayers(base, 'test'))).toEqual([
+		expect(discoverLayers(base, 'test', true)).toEqual([
 			{ file: base, kind: 'base' },
 			{ file: join(root, 'app.local.config.toml'), kind: 'local' },
 		]);
@@ -51,7 +50,7 @@ describe('discoverLayers', () => {
 			'config/app.config.yaml': 'a: 1',
 			'config/app.production.local.config.yaml': 'a: 5',
 		});
-		const layers = await Effect.runPromise(discoverLayers(join(root, 'config/app.config.yaml'), 'production'));
+		const layers = discoverLayers(join(root, 'config/app.config.yaml'), 'production', true);
 		expect(layers.map((layer) => layer.file)).toEqual([
 			join(root, 'config/app.config.yaml'),
 			join(root, 'app.local.config.yaml'),
@@ -70,22 +69,22 @@ describe('discoverLayers', () => {
 			'api/.config/app.staging.yaml': 'a: 5',
 		});
 		const base = join(root, 'api/.config/app.yaml');
-		expect(await Effect.runPromise(discoverLayers(base, 'production'))).toEqual([
+		expect(discoverLayers(base, 'production', true)).toEqual([
 			{ file: base, kind: 'base' },
 			{ file: join(root, 'api/.config/app.production.yaml'), kind: 'environment' },
 			{ file: join(root, '.config/app.local.yaml'), kind: 'local' },
 			{ file: join(root, 'api/.config/app.production.local.yaml'), kind: 'environment-local' },
 		]);
-		expect(await Effect.runPromise(discoverEnvironments(base))).toEqual(['production', 'staging']);
+		expect(discoverEnvironments(base)).toEqual(['production', 'staging']);
 	});
 
-	it('returns nothing for a file it does not claim', async () => {
-		expect(await Effect.runPromise(discoverLayers('/tmp/app.yaml'))).toEqual([]);
+	it('returns nothing for a file it does not claim', () => {
+		expect(discoverLayers('/tmp/app.yaml')).toEqual([]);
 	});
 });
 
 describe('discoverEnvironments', () => {
-	it('lists environments with a file next to the base file or a local file in the project root', async () => {
+	it('lists environments with a file next to the base file but ignores local files', async () => {
 		const root = await makeProject({
 			'package.json': '{}',
 			'config/app.config.yaml': 'a: 1',
@@ -98,10 +97,6 @@ describe('discoverEnvironments', () => {
 			'app.preview.local.config.yaml': 'a: 8',
 			'app.dev.config.yaml': 'a: 9',
 		});
-		expect(await Effect.runPromise(discoverEnvironments(join(root, 'config/app.config.yaml')))).toEqual([
-			'preview',
-			'production',
-			'staging',
-		]);
+		expect(discoverEnvironments(join(root, 'config/app.config.yaml'))).toEqual(['production', 'staging']);
 	});
 });

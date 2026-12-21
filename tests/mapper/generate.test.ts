@@ -122,6 +122,7 @@ describe('configFileRole', () => {
 			environment: 'test',
 		});
 		expect(configFileRole('app.json')).toBeUndefined();
+		expect(configFileRole('app.preview.internal.config.yaml')).toBeUndefined();
 	});
 
 	it('reads the layer of a file in a .config directory', () => {
@@ -151,7 +152,7 @@ describe.each(cases)('$format.name', ({ format, suffix, base, environment }) => 
 
 	it('generates the environment module', () => {
 		expect(environmentModule.diagnostics).toEqual([]);
-		expect(environmentModule.text).toContain(`import type Base from "./app${suffix}";`);
+		expect(environmentModule.text).toContain(`import type { TyfigoBase as Base } from "./app${suffix}";`);
 		expect(mappedFrom(environment, environmentModule, `"./app${suffix}"`)).toEqual([
 			{ original: '', kind: SpanMapKind.Atom },
 		]);
@@ -171,8 +172,12 @@ describe.each(cases)('$format.name', ({ format, suffix, base, environment }) => 
 	it('generates local files against the base file', () => {
 		const local = generateTypes(`/project/app.local${suffix}`, environment);
 		const environmentLocal = generateTypes(`/project/app.production.local${suffix}`, environment);
-		expect(local.text).toBe(environmentModule.text);
-		expect(environmentLocal.text).toBe(environmentModule.text);
+		const named = (name: string) =>
+			environmentModule.text
+				.replaceAll(`app.production${suffix} layers on`, `${name}${suffix} layers on`)
+				.replaceAll(`If app.production${suffix} is`, `If ${name}${suffix} is`);
+		expect(local.text).toBe(named('app.local'));
+		expect(environmentLocal.text).toBe(named('app.production.local'));
 	});
 });
 
@@ -189,7 +194,7 @@ describe.each([
 ])('whole-value placeholder types in %s', (extension, text) => {
 	it('types a placeholder by its default and as a string without one', () => {
 		expect(generateTypes(`/project/app.config.${extension}`, text).text).toBe(
-			'declare const config: {\n\treadonly port: number;\n\treadonly raw: string;\n\treadonly debug: boolean;\n\treadonly name: string;\n\treadonly secret: string;\n};\nexport default config;\n',
+			'declare const config: {\n\treadonly port: number;\n\treadonly raw: string;\n\treadonly debug: boolean;\n\treadonly name: string;\n\treadonly secret: string;\n};\nexport type TyfigoBase = typeof config;\nexport default config;\n',
 		);
 	});
 });
@@ -237,8 +242,9 @@ describe('yaml details', () => {
 		const module = generateTypes('/project/app.production.config.json5', text);
 		expect(module.text).toContain("({ 'my-key': 'no' })");
 		expect(module.text).toContain('({ "port": "x" })');
-		const [baseImport, ...rest] = module.mappings;
+		const [baseImport, baseCheck, ...rest] = module.mappings;
 		expect(baseImport?.[4]).toBe(SpanMapKind.Atom);
+		expect(baseCheck?.[4]).toBe(SpanMapKind.Atom);
 		expect(rest.every(([, , , , kind]) => kind === SpanMapKind.Verbatim)).toBe(true);
 	});
 
@@ -263,7 +269,18 @@ describe('yaml details', () => {
 	it('leaves helpers out of an empty environment file', () => {
 		const module = generateTypes('/project/app.production.config.yaml', '');
 		expect(module.text).toBe(
-			'import type Base from "./app.config.yaml";\n\ntype Config = typeof Base;\n\ndeclare const config: Config;\nexport default config;\n',
+			[
+				'// @ts-ignore The base file may exist only where the app runs.',
+				'import type { TyfigoBase as Base } from "./app.config.yaml";',
+				'',
+				'type Config = Base;',
+				'',
+				`(undefined as unknown as (symbol extends keyof Base ? "tyfigo1003: Cannot read app.config.yaml, the base file that app.production.config.yaml layers on. The base file is missing. If app.production.config.yaml is itself a base file, base names can't contain dots unless a contract maps them." : never)) satisfies never;`,
+				'',
+				'declare const config: Config;',
+				'export default config;',
+				'',
+			].join('\n'),
 		);
 	});
 
@@ -271,21 +288,35 @@ describe('yaml details', () => {
 		const module = generateTypes('/project/app.local.config.yaml', 'port: 1\n', {
 			base: '/project/config/app.config.yaml',
 		});
-		expect(module.text).toContain('import type Base from "./config/app.config.yaml";');
+		expect(module.text).toContain('import type { TyfigoBase as Base } from "./config/app.config.yaml";');
 		const base = generateTypes('/project/my.app.config.yaml', 'port: 1\n', { base: '/project/my.app.config.yaml' });
 		expect(base.text).toContain('declare const config: {\n\treadonly port: number;\n};');
 	});
 });
 
 describe('problems', () => {
-	it('reports a parse failure and types the module as any', () => {
+	it('reports an invalid dotted environment relative to a contracted base', () => {
+		const module = generateTypes('/project/my.app.preview.internal.config.yaml', 'port: 1\n', {
+			base: '/project/my.app.config.yaml',
+			contract: '/project/app.ts',
+		});
+		expect(module.text).toContain('Invalid environment name in a contracted layer');
+	});
+
+	it('distinguishes an existing unusable base from a missing base', async () => {
+		const root = await makeProject({ 'app.config.yaml': '{\n', 'app.production.config.yaml': 'port: 1\n' });
+		const module = generateTypes(join(root, 'app.production.config.yaml'), 'port: 1\n');
+		expect(module.text).toContain('The base file exists but could not be typed.');
+	});
+
+	it('preserves recovered JSONC keys and maps a syntax problem to the extra comma', () => {
 		const text = '{\n\t"port": 1,,\n}';
 		const module = generateTypes('/project/app.config.jsonc', text);
-		expect(module.text).toBe('declare const config: any;\nexport default config;\n');
-		expect(module.mappings).toEqual([]);
-		expect(module.diagnostics.length).toBeGreaterThan(0);
-		expect(module.diagnostics[0]).toMatchObject({ code: 1_001, messageText: 'Property name expected' });
-		expect(sliceBytes(text, module.diagnostics[0]!.start, module.diagnostics[0]!.length)).toBe(',');
+		expect(module.text).toContain('readonly "port": number;');
+		expect(module.diagnostics).toEqual([]);
+		expect(mappedFrom(text, module, '"tyfigo1001: Property name expected" satisfies never;')).toEqual([
+			{ original: ',', kind: SpanMapKind.Atom },
+		]);
 	});
 
 	it('reports a parse failure in toml', () => {
@@ -298,21 +329,26 @@ describe('problems', () => {
 		const text = 'port: 1\nport: 2\n';
 		const module = generateTypes('/project/app.config.yaml', text);
 		expect(module.text).toContain('readonly port: number;');
-		expect(module.diagnostics).toMatchObject([{ code: 1_002 }]);
+		expect(module.diagnostics).toEqual([]);
+		expect(module.text).toContain('"tyfigo1002: Map keys must be unique" satisfies never;');
 	});
 
 	it('reports invalid placeholders but not missing variables', () => {
 		const text = 'a: ${1BAD}\nb: ${REQUIRED:?set it}\n';
 		const module = generateTypes('/project/app.config.yaml', text);
-		expect(module.diagnostics).toHaveLength(1);
-		expect(module.diagnostics[0]).toMatchObject({ code: 1_007 });
-		expect(sliceBytes(text, module.diagnostics[0]!.start, module.diagnostics[0]!.length)).toBe('${1BAD}');
+		expect(module.diagnostics).toEqual([]);
+		expect(module.text).toContain("tyfigo1007: Invalid placeholder at 'a'");
+		expect(
+			module.mappings
+				.filter(([start, length]) => virtualText(module, start, length).includes('satisfies never'))
+				.map(([, , start, length]) => sliceBytes(text, start, length)),
+		).toEqual(['${1BAD}']);
 	});
 
 	it('reports a file tyfigo does not claim', () => {
 		const module = generateTypes('/project/app.json', '{}');
-		expect(module.text).toBe('declare const config: any;\nexport default config;\n');
-		expect(module.diagnostics).toMatchObject([{ code: 1_005 }]);
+		expect(module.text).toContain('tyfigo1005: app.json is not a file tyfigo reads');
+		expect(module.diagnostics).toEqual([]);
 	});
 });
 
@@ -321,7 +357,7 @@ describe('plain data files', () => {
 		const module = generateTypes('/project/data.yaml', 'port: ${PORT:-3000}\nbad: ${1BAD}\ntags: [a]\n');
 		expect(module.diagnostics).toEqual([]);
 		expect(module.text).toBe(
-			'declare const config: {\n\treadonly port: string;\n\treadonly bad: string;\n\treadonly tags: readonly string[];\n};\nexport default config;\n',
+			'declare const config: {\n\treadonly port: string;\n\treadonly bad: string;\n\treadonly tags: readonly string[];\n};\nexport type TyfigoBase = typeof config;\nexport default config;\n',
 		);
 	});
 
@@ -342,7 +378,7 @@ describe('plain data files', () => {
 			'readonly port: number;',
 		);
 		expect(generateTypes('/project/.config/app.production.yaml', 'port: 1\n').text).toContain(
-			'import type Base from "./app.yaml";',
+			'import type { TyfigoBase as Base } from "./app.yaml";',
 		);
 	});
 });

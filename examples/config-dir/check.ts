@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import process from 'node:process';
+import { fileURLToPath } from 'node:url';
+
+const tsc = fileURLToPath(new URL('bin/tsc', import.meta.resolve('typescript/package.json')));
+execFileSync(process.execPath, [tsc, '-p', '.', '--noEmit', '--runExternalCode'], { stdio: 'inherit' });
 
 const output = execFileSync(process.execPath, ['--import', 'tyfigo/register', 'src/main.ts'], {
 	env: { PATH: process.env.PATH, NODE_ENV: 'production' },

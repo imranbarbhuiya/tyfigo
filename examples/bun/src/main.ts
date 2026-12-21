@@ -1,4 +1,6 @@
-import config from '../config/app.config.toml';
+import contract from '../config/app.ts';
+
+const config = contract.loadSync();
 
 const listen: { port: number; idleTimeout: number } = {
 	port: config.server.port,

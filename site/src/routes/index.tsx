@@ -17,7 +17,7 @@ const layers = [
 	},
 	{
 		file: 'app.production.config.yaml',
-		note: 'NODE_ENV=production',
+		note: 'APP_ENV=production',
 		lines: ['server:', '  host: 0.0.0.0', 'features: [search, billing]'],
 	},
 	{ file: '.env', note: 'values only', lines: ['PORT=8080'] },
@@ -29,11 +29,11 @@ function Home() {
 			<main className="tf-home">
 				<section className="tf-hero">
 					<div className="tf-hero-copy">
-						<h1>Config files that tsc understands.</h1>
+						<h1>Catch configuration mistakes before deployment.</h1>
 						<p>
-							Import <code>app.config.yaml</code> and get the merged, environment-specific object with a type inferred
-							from the file itself. Environment files are checked against the base, and mistakes point at the line in
-							the YAML.
+							Keep config in layered files, declare its shape in a TypeScript contract, and run{' '}
+							<code>tyfigo check</code> in CI. Every environment is merged and validated, and each mistake points at its
+							line in the config file.
 						</p>
 						<div className="tf-actions">
 							<Link className="tf-button tf-button-primary" to="/docs/$" params={{ _splat: 'getting-started' }}>
@@ -78,13 +78,14 @@ function Home() {
 						<figcaption className="tf-result">
 							<pre>
 								<code>
-									<span className="tf-c">{"import config from './app.config.yaml';\n\n"}</span>
+									<span className="tf-c">{"import contract from './config/app.ts';\n\n"}</span>
+									{'const config = await contract.load();\n'}
 									{'config.server.port  '}
-									<span className="tf-c">{'// 8080, typed number\n'}</span>
+									<span className="tf-c">{'// 8080, decoded by the PORT schema\n'}</span>
 									{'config.server.host  '}
-									<span className="tf-c">{"// '0.0.0.0', typed string\n"}</span>
+									<span className="tf-c">{"// '0.0.0.0'\n"}</span>
 									{'config.features     '}
-									<span className="tf-c">{'// readonly string[]'}</span>
+									<span className="tf-c">{"// ['search', 'billing']"}</span>
 								</code>
 							</pre>
 						</figcaption>
@@ -93,18 +94,18 @@ function Home() {
 
 				<section className="tf-split">
 					<div>
-						<h2>Checked when you type-check</h2>
+						<h2>Checked in CI</h2>
 						<p>
-							A TypeScript 7.1 content mapper turns each config file into a type. Unknown keys, wrong types in an
-							environment file and syntax errors are reported by <code>tsc</code> at their line in the config file.
+							<code>tyfigo check</code> merges and validates every environment without reading a secret, and reports
+							each problem as <code>file:line:column</code>. Add <code>--dotenv</code> to check the resolved values too.
 						</p>
 					</div>
 					<div>
-						<h2>Validated when it loads</h2>
+						<h2>Checked as you type</h2>
 						<p>
-							Placeholders such as <code>{'${DATABASE_URL}'}</code> resolve from <code>.env</code> files and the real
-							environment. Add a Zod, Valibot, ArkType or Effect schema with <code>loadConfig</code> for refinements,
-							with every problem listed by file and line.
+							With TypeScript 7.1, the content mapper checks every layer against the contract inside <code>tsc</code>{' '}
+							and the editor. Placeholders such as <code>{'${DATABASE_URL}'}</code> are decoded by the schema you
+							declare for each variable.
 						</p>
 					</div>
 				</section>

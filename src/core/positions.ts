@@ -116,3 +116,35 @@ export class SourceIndex {
 		};
 	}
 }
+
+/**
+ * Where a value set by the `overrides` option is: its path, such as `overrides.server.port`.
+ */
+export const overridesName = (path: Path): string => {
+	const text = formatPath(path);
+	return text === '' || text.startsWith('[') ? `overrides${text}` : `overrides.${text}`;
+};
+
+/**
+ * The source of the `overrides` option, which has no text. Path `i` sits at offset `i`, so a problem's offset names its path,
+ * and problems and positions in it have line and column 0.
+ */
+export class OverridesSource extends SourceIndex {
+	readonly #paths: readonly Path[];
+
+	constructor(paths: readonly Path[]) {
+		super(' '.repeat(paths.length));
+		this.#paths = paths;
+	}
+
+	/**
+	 * The path at a byte offset, as {@link overridesName} names it.
+	 */
+	name(byteOffset: number): string {
+		return overridesName(this.#paths[byteOffset] ?? []);
+	}
+
+	override lineColumn(): { readonly line: number; readonly column: number } {
+		return { line: 0, column: 0 };
+	}
+}

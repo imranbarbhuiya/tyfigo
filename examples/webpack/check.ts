@@ -6,7 +6,7 @@ import process from 'node:process';
 assert.doesNotMatch(readFileSync('dist/main.cjs', 'utf8'), /example-only-not-a-secret/);
 
 const output = execFileSync(process.execPath, ['dist/main.cjs'], {
-	env: { PATH: process.env.PATH, NODE_ENV: 'production' },
+	env: { PATH: process.env.PATH, APP_ENV: 'production', NODE_ENV: 'test' },
 	encoding: 'utf8',
 });
 assert.deepEqual(JSON.parse(output), {

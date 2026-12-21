@@ -1,0 +1,217 @@
+---
+title: CLI
+description: tyfigo check, explain, env example and init.
+icon: Terminal
+---
+
+The `tyfigo` command comes with the package. Run it with `npx tyfigo`, `bunx tyfigo` or from a `package.json` script.
+
+```txt
+tyfigo check [contract...]       Check every environment of each contract
+tyfigo explain <path> [contract...]  Show which file sets a value, and what it overrides
+tyfigo env example [contract...] Print a NAME= line for every declared environment variable
+tyfigo init                      Create a contract and config files
+```
+
+`tyfigo --help` prints every option.
+
+## Finding contracts
+
+Each command takes contract paths. Without them, it reads the contracts listed in `./tsconfig.json` under
+`contentMappers[].options.contracts`, the same entry the [content mapper](/docs/type-checking#contracts) uses:
+
+```jsonc title="tsconfig.json"
+{
+	"contentMappers": [
+		{ "package": "tyfigo", "options": { "contracts": { "config/app.config.yaml": "config/app.ts" } } },
+	],
+}
+```
+
+Only the `tyfigo` entries count, and an entry inherited through `extends` counts too. Paths are relative to the tsconfig that
+declares the entry. With no paths and no contracts in `tsconfig.json`, the command exits with code 2.
+
+Contracts are loaded with a dynamic `import()`. Node 24 strips TypeScript types natively, and Bun runs TypeScript too. When a
+contract can't be imported, the error says whether a module it imports is missing or which kind of error its code threw,
+but not the message, which can hold a secret from the environment. Run `node config/app.ts` to see it.
+
+## tyfigo check
+
+```bash
+tyfigo check [contract...] [--env <name>]... [--dotenv <path>]... [--process-env] [--allow-incomplete] [--format text|json]
+```
+
+`check` loads each contract and checks every environment in its `environments`, or only the ones given with `--env`
+(repeatable). For a contract without `environments`:
+
+- structural mode checks it with no environment, then once for each environment file next to the base file
+  (`app.staging.config.yaml` is checked as `staging`);
+- resolved mode checks it once, in the environment that `APP_ENV`, then `NODE_ENV`, from the given sources selects, as the app
+  would.
+
+Local layers are never read.
+
+### Structural mode
+
+Without `--dotenv` and `--process-env`, `check` reads no `.env` file and no environment variable. It:
+
+- parses every layer, merges them and reports parse, merge and placeholder problems;
+- checks that every placeholder names a variable declared in the contract's `env`;
+- substitutes the defaults of `${NAME:-default}` and decodes them through the variable's schema, so a default that tsc
+  accepts by its type but the decoder rejects is an `invalid-variable` problem at its line;
+- leaves other placeholders unresolved and counts them as unchecked;
+- when nothing else failed, validates with the schema. The unchecked values are left out of what the schema sees, so a
+  transform such as `z.string().transform((url) => new URL(url))` never runs on a `${API_URL}` placeholder, and issues at the
+  unchecked paths are skipped.
+
+A parent transform can still throw because an unchecked key is absent. Then the result is incomplete: `check` runs the
+schema again without the top-level keys that hold unchecked values, reports the issues in the rest, and exits 1. If the
+schema throws then too, `check` reports that throw as an `error` diagnostic and it remains a failure even with
+`--allow-incomplete`. When the whole config is one unchecked placeholder, there is nothing left to check: the result is
+incomplete and later checks are skipped. Pass `--allow-incomplete` to exit 0 only when the only failure is an incomplete
+result whose retry succeeds, or that had nothing to retry.
+
+```txt
+$ tyfigo check config/app.ts
+config/app.config.yaml:3:7 [schema] port: Invalid input: expected number, received string
+config/app.ts [incomplete] The schema threw on the partial config: Invalid URL. It was checked again without api, so issues there may be hidden.
+fail config/app.ts (no environment): 1 problem, 1 value unchecked
+Unchecked values come from environment variables without a default. Check them with --dotenv or --process-env.
+$ tyfigo check config/app.ts --allow-incomplete    # with port: 3000, exits 0
+config/app.ts [incomplete] The schema threw on the partial config: Invalid URL. It was checked again without api, so issues there may be hidden.
+incomplete config/app.ts (no environment), 1 value unchecked
+Unchecked values come from environment variables without a default. Check them with --dotenv or --process-env.
+```
+
+With `env: { DEBUG: z.stringbool() }`, a default the decoder rejects fails the check at its placeholder:
+
+```txt
+$ tyfigo check config/app.ts    # http.debug: ${DEBUG:-maybe}
+config/app.config.yaml:3:10 [invalid-variable] Environment variable 'DEBUG' is invalid: Invalid option: expected one of "true"|"1"|"yes"|"on"|"y"|"enabled"|"false"|"0"|"no"|"off"|"n"|"disabled"
+fail config/app.ts (no environment): 1 problem
+```
+
+It needs no secrets and doesn't read `TYFIGO_CONFIG_DIR`, so it checks exactly what is in the repository.
+
+```txt
+$ tyfigo check
+ok   config/app.ts (development), 1 value unchecked
+ok   config/app.ts (test), 1 value unchecked
+config/app.production.config.yaml:5:10 [schema] database.pool.max: Invalid input: expected number, received string
+fail config/app.ts (production): 1 problem, 1 value unchecked
+Unchecked values come from environment variables without a default. Check them with --dotenv or --process-env.
+```
+
+### Resolved mode
+
+`--dotenv <path>` (repeatable, later files win) and `--process-env` resolve every placeholder from exactly those sources, and
+validate the result fully. The process environment wins over the files. No other `.env` file is read. If those sources set
+`TYFIGO_CONFIG_DIR`, the [mounted directory](/docs/deploy) is applied too.
+
+```bash
+tyfigo check --env production --dotenv .env.production.example
+APP_ENV=production tyfigo check --env production --process-env
+```
+
+```txt
+config/app.production.config.yaml:3:9 [invalid-variable] Environment variable 'PORT' is invalid: Invalid input: expected number, received NaN
+fail config/app.ts (production): 1 problem
+```
+
+Messages follow the [redaction policy](/docs/errors#redaction), in text and in JSON.
+
+### Output
+
+Each problem is one line, `file:line:column [code] message`, followed by one summary line per contract and environment:
+`ok`, `fail` or `incomplete`. The code is a [problem code](/docs/errors#problem-codes), `schema` for a schema issue, or `error`
+when a contract throws.
+
+`--format json` gives each result an `incomplete` field: `null`, or the `message` the schema threw and the top-level keys it
+was checked again without (`skipped`, empty when every later check was skipped). `ok` is false for an incomplete result
+unless `--allow-incomplete` is set.
+
+`--format json` prints one report:
+
+```json
+{
+	"mode": "structural",
+	"ok": false,
+	"results": [
+		{
+			"contract": "config/app.ts",
+			"environment": "production",
+			"unchecked": 1,
+			"incomplete": null,
+			"diagnostics": [
+				{
+					"file": "config/app.production.config.yaml",
+					"line": 5,
+					"column": 10,
+					"code": "schema",
+					"message": "database.pool.max: Invalid input: expected number, received string"
+				}
+			]
+		}
+	]
+}
+```
+
+### Exit codes
+
+| Code | Meaning                                                            |
+| ---- | ------------------------------------------------------------------ |
+| `0`  | No problems                                                        |
+| `1`  | Problems found, an incomplete result, or a command failed          |
+| `2`  | Usage error: an unknown command or option, or no contract to check |
+
+## tyfigo explain
+
+```bash
+tyfigo explain <path> [contract...] [--env <name>] [--show-values]
+```
+
+Prints the file and line that set a value, the earlier layers it overrides, and whether it comes from a literal, an
+environment variable or a placeholder default. The path is a dot path such as `server.port` or `features[0]`. The environment
+defaults to `APP_ENV`, then `NODE_ENV`. `explain` reads `.env` files and the environment to tell a variable from a default.
+
+```txt
+$ tyfigo explain server.host --env production
+server.host in config/app.ts (production)
+  set by       config/app.production.config.yaml:2
+  overrides    config/app.config.yaml:2
+  from         literal value
+```
+
+An object prints every file it is merged from. `--show-values` adds the resolved value. Every scalar reached by a set
+environment variable is shown as `"[redacted]"`, including short integers and boolean-like values. Literals and defaults
+follow the [redaction policy](/docs/errors#redaction).
+
+## tyfigo env example
+
+```bash
+tyfigo env example [contract...] > .env.example
+```
+
+Prints a `NAME=` line for every variable declared in the contracts' `env`, in declaration order, with `# optional` above those
+whose schema accepts `undefined`. It never prints values.
+
+```txt
+PORT=
+DATABASE_URL=
+# optional
+SENTRY_DSN=
+```
+
+## tyfigo init
+
+```bash
+tyfigo init [--format yaml|toml|jsonc] [--dir config] [--schema zod|valibot|arktype|none]
+```
+
+Writes `config/app.ts`, `config/app.config.<ext>` and `config/app.production.config.<ext>`, and prints the `tsconfig.json` entry
+for the optional content mapper. It refuses to overwrite any of the files (exit code 1).
+
+The contract gets a schema and an `env` entry for `PORT` written with the first of Zod, Valibot and ArkType that the project has
+installed, or with the library `--schema` names. Without one (or with `--schema none`), the contract has no schema: the
+layers are checked against the base file, and `load()` returns `unknown`. See
+[Contracts without a schema](/docs/contracts#without-a-schema).

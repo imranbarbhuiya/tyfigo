@@ -1,8 +1,10 @@
 import { Buffer } from 'node:buffer';
 import { basename, dirname, extname, relative, resolve } from 'node:path';
 
+import { validEnvironment } from '../core/env.ts';
+import { isFile } from '../core/files.ts';
 import { formatExtensions, formatOfExtension, parseConfigPath } from '../core/formats/index.ts';
-import { isPlainObject, resolvePlaceholders } from '../core/placeholders.ts';
+import { isPlainObject, scanPlaceholders } from '../core/placeholders.ts';
 import { pathKey, SourceIndex } from '../core/positions.ts';
 import { fileProblem } from '../core/problems.ts';
 
@@ -48,6 +50,10 @@ export interface GenerateOptions {
 	 * `app.production.config.yaml`). When it is `path` itself, `path` is generated as the base file.
 	 */
 	readonly base?: string | undefined;
+	/**
+	 * The TypeScript contract file for the base config. When set, every layer is checked against its input type.
+	 */
+	readonly contract?: string | undefined;
 }
 
 export const diagnosticCodes: Readonly<Record<ProblemCode, number>> = {
@@ -62,6 +68,15 @@ export const diagnosticCodes: Readonly<Record<ProblemCode, number>> = {
 	'type-mismatch': 1_009,
 	'browser-placeholder': 1_010,
 	'placeholder-type': 1_011,
+	'unsafe-key': 1_012,
+	'cyclic-value': 1_013,
+	'file-too-large': 1_014,
+	'invalid-environment': 1_015,
+	'config-dir-not-found': 1_016,
+	'unknown-variable': 1_017,
+	'invalid-variable': 1_018,
+	'unknown-environment': 1_019,
+	'too-deep': 1_020,
 };
 
 export interface ConfigFileRole {
@@ -86,6 +101,7 @@ export const configFileRole = (path: string): ConfigFileRole | undefined => {
 	const base = `${stem}${name.suffix}`;
 	const isLocal = rest.at(-1) === 'local';
 	const environment = (isLocal ? rest.slice(0, -1) : rest).join('.') || undefined;
+	if (environment !== undefined && !validEnvironment(environment)) return undefined;
 	const kind: LayerKind = isLocal
 		? environment
 			? 'environment-local'
@@ -96,7 +112,34 @@ export const configFileRole = (path: string): ConfigFileRole | undefined => {
 	return { kind, base, environment, format: name.format };
 };
 
+/**
+ * Reads a layer relative to a dotted base named by the contracts map. `null` marks an invalid environment name.
+ */
+const contractFileRole = (path: string, basePath: string): ConfigFileRole | null | undefined => {
+	const name = parseConfigPath(path);
+	const baseName = parseConfigPath(basePath);
+	if (!name || !baseName || name.suffix !== baseName.suffix || !name.stem.startsWith(`${baseName.stem}.`)) {
+		return undefined;
+	}
+	const rest = name.stem.slice(baseName.stem.length + 1).split('.');
+	const isLocal = rest.at(-1) === 'local';
+	const environment = (isLocal ? rest.slice(0, -1) : rest).join('.') || undefined;
+	if (environment !== undefined && !validEnvironment(environment)) return null;
+	const kind: LayerKind = isLocal
+		? environment
+			? 'environment-local'
+			: 'local'
+		: environment
+			? 'environment'
+			: 'base';
+	return { kind, base: basename(basePath), environment, format: name.format };
+};
+
 const wholePlaceholder = /^\$\{[A-Za-z_]\w*(?:(:-|:\?)([^}]*))?\}$/u;
+
+const wholePlaceholderWithName = /^\$\{([A-Za-z_]\w*)(?:(:-|:\?)([^}]*))?\}$/u;
+
+const placeholderPattern = /\$\{([A-Za-z_]\w*)(?:(:-|:\?)([^}]*))?\}/gu;
 
 const identifier = /^[A-Za-z_$][\w$]*$/u;
 
@@ -128,17 +171,72 @@ class Writer {
 	}
 }
 
+interface ContractContext {
+	readonly specifier: string;
+	/**
+	 * Whether the file is the base file. A whole-value placeholder in another layer takes its type from the first layer that sets
+	 * the path, which is usually the base file, so only the base file types one by its own default.
+	 */
+	readonly base: boolean;
+}
+
+interface ContractFeatures {
+	readonly names: boolean;
+	readonly values: boolean;
+	readonly at: boolean;
+}
+
+const contractFeatures = (value: unknown): ContractFeatures => {
+	let names = false;
+	let values = false;
+	let at = false;
+	const visit = (item: unknown, path: Path) => {
+		if (typeof item === 'string') {
+			for (const match of item.matchAll(placeholderPattern)) {
+				const index = match.index;
+				if (index > 0 && item[index - 1] === '$') continue;
+				names = true;
+				if (wholePlaceholderWithName.test(item)) {
+					values = true;
+					if (path.length > 0) at = true;
+				}
+			}
+			return;
+		}
+		if (Array.isArray(item)) {
+			for (const [index, child] of item.entries()) visit(child, [...path, index]);
+		} else if (isPlainObject(item)) {
+			if (path.length > 0 && Object.keys(item).length > 0) at = true;
+			for (const [key, child] of Object.entries(item)) visit(child, [...path, key]);
+		}
+	};
+	visit(value, []);
+	return { names, values, at };
+};
+
 class Generator {
 	readonly source: SourceIndex;
 	readonly positions: PositionMap;
 	readonly format: Format;
 	readonly placeholders: boolean;
+	readonly contract: ContractContext | undefined;
+	/**
+	 * Whether a layer value used `Defaulted`, which `layerModule` then declares.
+	 */
+	defaulted = false;
 
-	constructor(text: string, positions: PositionMap, format: Format, placeholders = true) {
+	constructor(
+		text: string,
+		positions: PositionMap,
+		format: Format,
+		placeholders = true,
+		contract: ContractContext | undefined = undefined,
+	) {
 		this.source = new SourceIndex(text);
 		this.positions = positions;
 		this.format = format;
 		this.placeholders = placeholders;
+		this.contract = contract;
 	}
 
 	#slice(start: number, length: number) {
@@ -182,11 +280,26 @@ class Generator {
 		return writer.map(text, start, length, this.#slice(start, length) === text ? SpanMapKind.Verbatim : fallback);
 	}
 
+	/**
+	 * The type a whole-value placeholder resolves to without a decoder: its default's kind, or `string` without a default.
+	 */
 	placeholderType(text: string) {
-		const match = this.placeholders ? wholePlaceholder.exec(text) : null;
-		if (match?.[1] !== ':-') return 'string';
-		const value = this.format.parseScalar(match[2] ?? '');
+		const match = this.placeholders ? wholePlaceholderWithName.exec(text) : null;
+		if (match?.[2] !== ':-') return 'string';
+		const value = this.format.parseScalar(match[3] ?? '');
 		return value === null ? 'null' : typeof value;
+	}
+
+	/**
+	 * The type of a string value. With a contract, a whole-value placeholder is its declared variable's decoded output (never
+	 * `undefined` or `null` with a default), `never` for an undeclared variable (already an error), and
+	 * {@link placeholderType} when the contract declares no `env`.
+	 */
+	stringType(text: string) {
+		const match = this.contract ? wholePlaceholderWithName.exec(text) : null;
+		const type = this.placeholderType(text);
+		if (!match) return type;
+		return `${match[2] === ':-' ? 'EnvDefault' : 'EnvValue'}<${JSON.stringify(match[1])}, ${type}>`;
 	}
 
 	type(value: unknown, path: Path, indent: string): Writer {
@@ -212,7 +325,7 @@ class Generator {
 			value === null
 				? 'null'
 				: typeof value === 'string'
-					? this.placeholderType(value)
+					? this.stringType(value)
 					: typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint'
 						? typeof value
 						: 'unknown';
@@ -268,7 +381,25 @@ class Generator {
 		}
 
 		if (typeof value === 'string' && wholePlaceholder.test(value)) {
-			return this.mapped(writer, '(undefined as never)', path, 'value');
+			const match = wholePlaceholderWithName.exec(value);
+			let text = '(undefined as never)';
+			if (match?.[2] === ':-' && this.contract && !this.contract.base) {
+				const name = match[1] ?? '';
+				const target = path.reduce<string>(
+					(type, segment) => `At<${type}, ${JSON.stringify(segment)}>`,
+					'Contract',
+				);
+				text = `(undefined as unknown as EnvDefault<${JSON.stringify(name)}, Defaulted<${target}, ${this.placeholderType(value)}>>)`;
+			} else if (match?.[2] === ':-' && !this.contract) {
+				// Without a contract, a layer's placeholder reads as the type of the base value at its path.
+				this.defaulted = true;
+				const target = path.reduce<string>(
+					(type, segment) => `At<${type}, ${JSON.stringify(segment)}>`,
+					'Config',
+				);
+				text = `(undefined as unknown as Defaulted<${target}, ${this.placeholderType(value)}>)`;
+			}
+			return this.mapped(writer, text, path, 'value');
 		}
 
 		const text =
@@ -283,6 +414,69 @@ class Generator {
 							: '(undefined as never)';
 		return this.mapped(writer, text, path, 'value');
 	}
+
+	/**
+	 * Emits one environment-name check for each valid placeholder occurrence. The generated string literal is mapped to the
+	 * placeholder itself, so an undeclared name is reported on the config line.
+	 */
+	placeholderChecks(value: unknown): Writer {
+		const writer = new Writer();
+		const { contract } = this;
+		if (!contract) return writer;
+		const contractBase = contract.base;
+		const visit = (item: unknown, path: Path) => {
+			if (typeof item === 'string') {
+				const span = this.positions.get(pathKey(path));
+				if (!span) return;
+				const originalStart = this.source.charIndex(span.valueStart);
+				const original = this.#slice(span.valueStart, span.valueLength);
+				for (const match of original.matchAll(placeholderPattern)) {
+					const index = match.index;
+					if (index > 0 && original[index - 1] === '$') continue;
+					const name = match[1];
+					const start = this.source.byteOffset(originalStart + index);
+					const end = this.source.byteOffset(originalStart + index + match[0].length);
+					writer
+						.map(
+							`${JSON.stringify(name)} satisfies ContractEnvName<typeof contract>;`,
+							start,
+							end - start,
+							SpanMapKind.Atom,
+						)
+						.write('\n');
+					const whole = wholePlaceholderWithName.exec(item);
+					if (whole?.[1] === name) {
+						const target = path.reduce<string>(
+							(type, segment) => `At<${type}, ${JSON.stringify(segment)}>`,
+							'Contract',
+						);
+						const defaulted = whole?.[2] === ':-';
+						// A layer's default is checked by its value statement.
+						if (defaulted && !contractBase) continue;
+						const valueType = defaulted
+							? `EnvDefault<${JSON.stringify(name)}, Defaulted<${target}, ${this.placeholderType(item)}>>`
+							: `EnvValue<${JSON.stringify(name)}, ${contractBase ? this.placeholderType(item) : target}>`;
+						writer
+							.map(
+								`((undefined as unknown as ${valueType}) satisfies ${target});`,
+								start,
+								end - start,
+								SpanMapKind.Atom,
+							)
+							.write('\n');
+					}
+				}
+				return;
+			}
+			if (Array.isArray(item)) {
+				for (const [index, child] of item.entries()) visit(child, [...path, index]);
+			} else if (isPlainObject(item)) {
+				for (const [key, child] of Object.entries(item)) visit(child, [...path, key]);
+			}
+		};
+		visit(value, []);
+		return writer;
+	}
 }
 
 const toDiagnostic = (problem: Problem): MapperDiagnostic => ({
@@ -292,25 +486,86 @@ const toDiagnostic = (problem: Problem): MapperDiagnostic => ({
 	code: diagnosticCodes[problem.code],
 });
 
-const untyped = (diagnostics: readonly MapperDiagnostic[]): GeneratedModule => ({
-	text: 'declare const config: any;\nexport default config;\n',
-	extension: '.ts',
-	mappings: [],
-	diagnostics,
-});
+/**
+ * Transform diagnostics are parse errors to TypeScript and suppress semantic checks across the project. When the
+ * parser recovered, put the message in a failing type check instead, mapped back to the problem's original span.
+ */
+const finish = (module: Writer | undefined, problems: readonly Problem[]): GeneratedModule => {
+	const writer = module ?? new Writer().write('declare const config: any;\nexport default config;\n');
+	const diagnostics: MapperDiagnostic[] = [];
+	for (const problem of problems) {
+		if (!module && problem.code === 'parse-error') {
+			diagnostics.push(toDiagnostic(problem));
+			continue;
+		}
+		const message = `tyfigo${diagnosticCodes[problem.code]}: ${problem.message}`;
+		writer
+			.map(`${JSON.stringify(message)} satisfies never;`, problem.start, problem.length, SpanMapKind.Atom)
+			.write('\n');
+	}
+	return { text: writer.text, extension: '.ts', mappings: writer.mappings, diagnostics };
+};
+
+/**
+ * A base file's type is also exported as `TyfigoBase`, which its layers import. A type-only import keeps working when the
+ * default export can't be used, as for a dotted base file with a contract.
+ */
+const baseExports = 'export type TyfigoBase = typeof config;\nexport default config;\n';
 
 const baseModule = (generator: Generator, value: unknown) =>
 	new Writer()
 		.write('declare const config: ')
 		.append(generator.type(value, [], ''))
-		.write(';\nexport default config;\n');
+		.write(';\n')
+		.write(baseExports);
 
 const importSpecifier = (from: string, to: string) => {
 	const specifier = relative(dirname(from), to).replaceAll('\\', '/');
 	return specifier.startsWith('.') ? specifier : `./${specifier}`;
 };
 
-const layerModule = (generator: Generator, value: unknown, specifier: string) => {
+const overrideType =
+	'type Override<T> = T extends readonly unknown[]\n\t? T\n\t: T extends object\n\t\t? [keyof T] extends [never]\n\t\t\t? { readonly [key: string]: never }\n\t\t\t: { readonly [K in keyof T]?: Override<T[K]> }\n\t\t: T;\n';
+
+/**
+ * Imports the base file's type for a layer. The import may fail: the base file can exist only in the mounted directory, which a
+ * contract with a schema allows. `missingBase` reports a failed import when the layer needs the base file's type.
+ */
+const baseImport = (writer: Writer, specifier: string) =>
+	writer
+		.write(
+			'// @ts-ignore The base file may exist only where the app runs.\nimport type { TyfigoBase as Base } from ',
+		)
+		.map(JSON.stringify(specifier), 0, 0, SpanMapKind.Atom)
+		.write(';\n');
+
+/**
+ * A check, mapped to the start of the layer, that fails when TypeScript can't read the base file and the layer is typed by it.
+ */
+const missingBase = (writer: Writer, file: string, base: string, schemaless: boolean) => {
+	const parsed = parseConfigPath(base);
+	const reason = schemaless
+		? 'A contract without a schema types its layers by the base file.'
+		: parsed?.stem.includes('.')
+			? "Base file names can't contain dots unless the mapper's contracts option names them."
+			: isFile(base)
+				? 'The base file exists but could not be typed.'
+				: `The base file is missing. If ${basename(file)} is itself a base file, base names can't contain dots unless a contract maps them.`;
+	const message = `tyfigo${diagnosticCodes['file-not-found']}: Cannot read ${basename(base)}, the base file that ${basename(file)} layers on. ${reason}`;
+	// A failed import is an error type, which turns any conditional type it appears in into `any`. Its keys are still those of
+	// `any`, and only they include `symbol`.
+	const condition = `symbol extends keyof Base ? ${JSON.stringify(message)} : never`;
+	return writer
+		.map(
+			`(undefined as unknown as (${schemaless ? `unknown extends Input ? ${condition} : never` : condition})) satisfies never;`,
+			0,
+			0,
+			SpanMapKind.Atom,
+		)
+		.write('\n');
+};
+
+const layerModule = (generator: Generator, value: unknown, file: string, base: string) => {
 	const statements = new Writer();
 
 	const visit = (object: Record<string, unknown>, path: Path, target: string): boolean => {
@@ -329,36 +584,123 @@ const layerModule = (generator: Generator, value: unknown, specifier: string) =>
 		return nested;
 	};
 
-	let usesAt = false;
-	if (isPlainObject(value)) usesAt = visit(value, [], 'Config');
+	let nested = false;
+	if (isPlainObject(value)) nested = visit(value, [], 'Config');
 	else {
 		statements.write('(').append(generator.value(value, [], false));
 		statements.write(') ');
 		generator.mapped(statements, 'satisfies', [], 'value', SpanMapKind.Atom).write(' Override<Config>;\n');
 	}
 
-	const writer = new Writer()
-		.write('import type Base from ')
-		.map(JSON.stringify(specifier), 0, 0, SpanMapKind.Atom)
-		.write(';\n\ntype Config = typeof Base;\n');
-	if (statements.text !== '') {
-		writer.write(
-			'type Override<T> = T extends readonly unknown[]\n\t? T\n\t: T extends object\n\t\t? [keyof T] extends [never]\n\t\t\t? { readonly [key: string]: never }\n\t\t\t: { readonly [K in keyof T]?: Override<T[K]> }\n\t\t: T;\n',
-		);
+	const writer = baseImport(new Writer(), importSpecifier(file, base)).write('\ntype Config = Base;\n');
+	if (statements.text !== '') writer.write(overrideType);
+	if (nested || generator.defaulted) {
+		writer.write('type At<T, K> = T extends object ? (K extends keyof T ? T[K] : any) : any;\n');
 	}
-	if (usesAt) writer.write('type At<T, K> = T extends object ? (K extends keyof T ? T[K] : any) : any;\n');
-	if (statements.text !== '') writer.write('\n').append(statements);
+	// A string base value keeps the placeholder's text, and a null, boolean or number base value needs a default of its kind.
+	if (generator.defaulted) writer.write('type Defaulted<T, D> = string extends T ? string : D;\n');
+	missingBase(writer.write('\n'), file, base, false);
+	if (statements.text !== '') writer.append(statements);
 	return writer.write('\ndeclare const config: Config;\nexport default config;\n');
 };
 
-const dataModule = (file: string, text: string, format: Format): GeneratedModule => {
-	const parsed = format.parse(text, file);
-	const diagnostics = parsed.problems.map(toDiagnostic);
-	if (parsed.value === undefined || parsed.problems.some((problem) => problem.code === 'parse-error')) {
-		return untyped(diagnostics);
+/**
+ * The start of a module whose base file has a contract. `Contract` is the schema's input type. A contract without a schema
+ * keeps the type the file would have without one: `inferred` for the base file, and the base file's type for another layer.
+ */
+const contractPrelude = (contract: string, features: ContractFeatures, inferred: Writer | undefined, base?: string) => {
+	const imports = ['ContractInput', 'DeepPartial', 'DeepReadonly'];
+	if (features.names || features.values) imports.unshift('ContractEnvName');
+	if (features.values) imports.splice(1, 0, 'ContractEnvOutput');
+	const writer = new Writer()
+		.write('import type contract from ')
+		.map(JSON.stringify(contract), 0, 0, SpanMapKind.Atom)
+		.write(';\n');
+	if (base !== undefined) baseImport(writer, base);
+	writer.write(
+		`import type { ${imports.join(', ')} } from "tyfigo";\n\ntype Input = ContractInput<typeof contract>;\n`,
+	);
+	if (features.values) {
+		writer.write(
+			'type EnvValue<K extends string, Fallback> = string extends ContractEnvName<typeof contract>\n\t? Fallback\n\t: K extends ContractEnvName<typeof contract>\n\t\t? ContractEnvOutput<typeof contract, K>\n\t\t: never;\n',
+		);
+		// A declared variable with a default is always set, so its output is never `undefined` or `null`. Whether the default
+		// decodes is a runtime question that `tyfigo check` answers.
+		writer.write(
+			'type EnvDefault<K extends string, Fallback> = string extends ContractEnvName<typeof contract>\n\t? Fallback\n\t: K extends ContractEnvName<typeof contract>\n\t\t? NonNullable<ContractEnvOutput<typeof contract, K>>\n\t\t: never;\n',
+		);
+		writer.write('type Defaulted<T, D> = string extends T ? string : D;\n');
 	}
-	const writer = baseModule(new Generator(text, parsed.positions, format, false), parsed.value);
-	return { text: writer.text, extension: '.ts', mappings: writer.mappings, diagnostics };
+	// An optional section's input is `Section | undefined`. Only its object members have keys: keeping `unknown` for the
+	// `undefined` member would widen the whole union to `unknown` and accept anything under the section.
+	if (features.at) {
+		writer.write(
+			'type AtMember<T, K extends PropertyKey> = T extends object ? K extends keyof T ? T[K] : never : never;\n',
+		);
+		writer.write(
+			'type At<T, K extends PropertyKey> = unknown extends T ? unknown : [AtMember<T, K>] extends [never] ? unknown : AtMember<T, K>;\n',
+		);
+	}
+	writer.write('type Contract = unknown extends Input ? ');
+	if (inferred) writer.append(inferred);
+	else writer.write('Base');
+	return writer.write(' : Input;\n');
+};
+
+const contractStatements = (generator: Generator, value: unknown) => {
+	const statements = new Writer();
+	const visit = (object: Record<string, unknown>, path: Path, target: string) => {
+		for (const [key, item] of Object.entries(object)) {
+			const childPath = [...path, key];
+			statements.write('({ ');
+			generator.key(statements, key, childPath);
+			statements.write(': ').append(generator.value(item, childPath, true));
+			statements.write(` }) satisfies DeepPartial<${target}>;\n`);
+			if (isPlainObject(item)) visit(item, childPath, `At<${target}, ${JSON.stringify(key)}>`);
+		}
+	};
+	if (isPlainObject(value)) visit(value, [], 'Contract');
+	else {
+		statements
+			.write('(')
+			.append(generator.value(value, [], false))
+			.write(') satisfies DeepPartial<Contract>;\n');
+	}
+	return statements;
+};
+
+/**
+ * A module whose base file has a contract. Every layer, the base included, is checked key by key against the contract's input
+ * type, or against the type it would have without a contract when the contract has no schema.
+ */
+const contractModule = (generator: Generator, value: unknown, file: string, contract: string, base?: string) => {
+	const features = contractFeatures(value);
+	const inferred = base === undefined ? generator.type(value, [], '') : undefined;
+	const writer = contractPrelude(
+		contract,
+		features,
+		inferred,
+		base === undefined ? undefined : importSpecifier(file, base),
+	);
+	if (base !== undefined) missingBase(writer.write('\n'), file, base, true);
+	const checks = generator.placeholderChecks(value);
+	const statements = contractStatements(generator, value);
+	if (checks.text !== '') writer.write('\n').append(checks);
+	if (statements.text !== '') writer.write('\n').append(statements);
+	if (base !== undefined) {
+		return writer.write('\ndeclare const config: DeepReadonly<Contract>;\nexport default config;\n');
+	}
+	// The runtime loader can't see contracts, so it can't load a dotted base file. Any use of its default export is an error,
+	// while its layers import `TyfigoBase`. A type that named contract.load() in the error would be an object or a string,
+	// which more code would accept, so the docs carry that hint.
+	if (parseConfigPath(file)?.stem.includes('.')) {
+		// A line break in the file name would end the comment.
+		const name = basename(file).replaceAll(/[\n\r\u2028\u2029]/gu, ' ');
+		return writer.write(
+			`\nexport type TyfigoBase = DeepReadonly<Contract>;\n// Import through contract.load(): ${name} can't be imported directly\ndeclare const config: unique symbol;\nexport default config;\n`,
+		);
+	}
+	return writer.write('\ndeclare const config: DeepReadonly<Contract>;\n').write(baseExports);
 };
 
 /**
@@ -369,37 +711,56 @@ const dataModule = (file: string, text: string, format: Format): GeneratedModule
  */
 export const generateTypes = (path: string, text: string, options: GenerateOptions = {}): GeneratedModule => {
 	const file = resolve(path);
-	const role = configFileRole(file);
-	if (!role) {
-		const format = formatOfExtension(extname(file));
-		if (format) return dataModule(file, text, format);
+	const parsedPath = parseConfigPath(file);
+	const configuredBase = options.base === undefined ? undefined : resolve(options.base);
+	const namedRole = configFileRole(file);
+	const contractedRole =
+		options.contract && configuredBase !== undefined && configuredBase !== file
+			? contractFileRole(file, configuredBase)
+			: undefined;
+	if (contractedRole === null) {
+		const problem = fileProblem(
+			file,
+			'invalid-environment',
+			'Invalid environment name in a contracted layer. Use letters, digits, hyphens and underscores, starting with a letter or digit.',
+		);
+		return finish(undefined, [problem]);
+	}
+	const role =
+		namedRole ??
+		contractedRole ??
+		(options.contract && parsedPath && configuredBase === file
+			? { kind: 'base' as const, base: basename(file), environment: undefined, format: parsedPath.format }
+			: undefined);
+	const format = role?.format ?? formatOfExtension(extname(file));
+	if (!format) {
 		const message = `${basename(file)} is not a file tyfigo reads. tyfigo handles files ending in ${Object.keys(formatExtensions).join(', ')}`;
-		return untyped([toDiagnostic(fileProblem(file, 'unsupported-file', message))]);
+		return finish(undefined, [fileProblem(file, 'unsupported-file', message)]);
 	}
 
-	const parsed = role.format.parse(text, file);
-	const diagnostics = parsed.problems.map(toDiagnostic);
-	if (parsed.value === undefined || parsed.problems.some((problem) => problem.code === 'parse-error')) {
-		return untyped(diagnostics);
+	const parsed = format.parse(text, file);
+	if (parsed.value === undefined) return finish(undefined, parsed.problems);
+
+	if (!role) {
+		return finish(baseModule(new Generator(text, parsed.positions, format, false), parsed.value), parsed.problems);
 	}
 
-	const generator = new Generator(text, parsed.positions, role.format);
-	const placeholders = resolvePlaceholders({
+	const base = options.base === undefined ? resolve(dirname(file), role.base) : configuredBase!;
+	const contract = options.contract
+		? { specifier: importSpecifier(file, resolve(options.contract)), base: base === file }
+		: undefined;
+	const generator = new Generator(text, parsed.positions, format, true, contract);
+
+	const syntaxProblems = scanPlaceholders({
 		value: parsed.value,
 		positions: parsed.positions,
 		source: generator.source,
 		file,
-		format: role.format,
-		variables: {},
 	});
-	for (const problem of placeholders.problems) {
-		if (problem.code === 'invalid-placeholder') diagnostics.push(toDiagnostic(problem));
-	}
-
-	const base = options.base === undefined ? resolve(dirname(file), role.base) : resolve(options.base);
-	const writer =
-		base === file
+	const writer = contract
+		? contractModule(generator, parsed.value, file, contract.specifier, base === file ? undefined : base)
+		: base === file
 			? baseModule(generator, parsed.value)
-			: layerModule(generator, parsed.value, importSpecifier(file, base));
-	return { text: writer.text, extension: '.ts', mappings: writer.mappings, diagnostics };
+			: layerModule(generator, parsed.value, file, base);
+	return finish(writer, [...parsed.problems, ...syntaxProblems]);
 };

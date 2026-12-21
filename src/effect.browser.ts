@@ -8,9 +8,10 @@ export type {
 	ResolveOptions,
 	Span,
 } from './core/index.ts';
-export * from './effect/load.ts';
+export { ConfigError, ConfigService, layerConfig, loadConfig } from './effect/load.ts';
+export type { EffectConfigSchema, SchemaServices } from './effect/load.ts';
 export * from './effect/provider.ts';
-export { ConfigValidationError } from './schema.ts';
+export { ConfigError as ConfigValidationError } from './effect/load.ts';
 export type {
 	ConfigIssue,
 	ConfigSchema,

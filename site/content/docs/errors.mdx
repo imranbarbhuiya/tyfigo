@@ -4,57 +4,113 @@ description: Every problem tyfigo reports, where it is reported and what the err
 icon: TriangleAlert
 ---
 
-tyfigo collects every problem in a config and its layers and reports them together, each as
-`file:line:column - message (code)`.
+tyfigo collects every problem in a config and its layers and reports them together. At run time each is
+`file:line:column - message (code)`; `tyfigo check` prints `file:line:column [code] message`.
+
+Problems name a variable, never its value. Schema messages, errors a schema throws and `tyfigo explain --show-values` go
+through the [redaction policy](#redaction).
 
 ## Problem codes
 
-| Code                  | tsc          | Meaning                                                                                    |
-| --------------------- | ------------ | ------------------------------------------------------------------------------------------ |
-| `parse-error`         | `tyfigo1001` | The file is not valid for its format                                                       |
-| `duplicate-key`       | `tyfigo1002` | A key appears twice                                                                        |
-| `file-not-found`      |              | The imported config file doesn't exist                                                     |
-| `read-error`          |              | A config or `.env` file exists but can't be read                                           |
-| `unsupported-file`    | `tyfigo1005` | The file isn't a config file, or (in tsc) its extension isn't one tyfigo reads             |
-| `missing-variable`    |              | A `${VAR}` or `${VAR:?message}` placeholder has no value                                   |
-| `invalid-placeholder` | `tyfigo1007` | A placeholder such as `${1PORT}` or an unclosed `${PORT`                                   |
-| `unknown-key`         | `TS2353`     | An environment or local file sets a key the base file doesn't have                         |
-| `type-mismatch`       | `TS2322`     | An environment or local file changes the kind of a value                                   |
-| `browser-placeholder` |              | A browser build imports a file with a placeholder ([Browser builds](/docs/browser-builds)) |
-| `placeholder-type`    |              | A variable doesn't read as its placeholder's type ([Placeholders](/docs/placeholders))     |
+| Code                   | In tsc                | Meaning                                                                                                 |
+| ---------------------- | --------------------- | ------------------------------------------------------------------------------------------------------- |
+| `parse-error`          | `tyfigo1001`          | The file is not valid for its format, or a YAML file uses more than 100 aliases                         |
+| `duplicate-key`        | `tyfigo1002` (TS1360) | A key appears twice                                                                                     |
+| `file-not-found`       |                       | The base config file doesn't exist, packaged or mounted                                                 |
+| `read-error`           |                       | A config or `.env` file exists but can't be read or parsed                                              |
+| `unsupported-file`     | `tyfigo1005` (TS1360) | The file isn't a config file, or (in tsc) its extension isn't one tyfigo reads                          |
+| `missing-variable`     |                       | A surviving `${VAR}` or `${VAR:?message}` placeholder has no value                                      |
+| `invalid-placeholder`  | `tyfigo1007` (TS1360) | A malformed placeholder such as `${1PORT}` or an unclosed `${PORT`, in any layer                        |
+| `unknown-key`          | `TS2353`              | Without a schema, a layer sets a key the base file doesn't have                                         |
+| `type-mismatch`        | `TS2322`              | Without a schema, a layer changes the kind of a value                                                   |
+| `browser-placeholder`  |                       | A browser build imports a file with a placeholder ([Browser builds](/docs/browser-builds))              |
+| `placeholder-type`     |                       | A variable doesn't read as its placeholder's type ([Placeholders](/docs/placeholders))                  |
+| `unsafe-key`           | `tyfigo1012` (TS1360) | A key named `__proto__`, `constructor` or `prototype`. The key is skipped                               |
+| `cyclic-value`         | `tyfigo1013` (TS1360) | A YAML alias refers to a node that contains it, or an `overrides` object contains itself                |
+| `file-too-large`       | `tyfigo1014` (TS1360) | A config or `.env` file is larger than 1 MiB                                                            |
+| `too-deep`             | `tyfigo1020` (TS1360) | A config file nests values deeper than 64 levels                                                        |
+| `invalid-environment`  |                       | The environment name doesn't match `/^[A-Za-z0-9][A-Za-z0-9_-]*$/`, or is `local`                       |
+| `config-dir-not-found` |                       | `TYFIGO_CONFIG_DIR` (or the `dir` option) names a directory that doesn't exist ([Deploy](/docs/deploy)) |
+| `unknown-variable`     | `TS1360`              | A contract declares `env`, and a placeholder names a variable that isn't in it                          |
+| `invalid-variable`     |                       | A declared variable's schema rejects its value ([Contracts](/docs/contracts#environment-variables))     |
+| `unknown-environment`  |                       | A contract lists `environments`, and the environment isn't one of them                                  |
 
-In tsc, `unknown-key` and `type-mismatch` are ordinary TypeScript errors at the line in the config file. See
-[Type checking](/docs/type-checking) for real output.
+## In tsc
+
+The content mapper reads each config file on its own, without the environment, so it reports the problems in the file itself:
+
+- `unknown-key` and `type-mismatch`, and every mismatch against a contract's schema, are ordinary TypeScript errors at the
+  line in the config file.
+- A file that can't be parsed at all is a `tyfigo1001` error. TypeScript treats it as a syntax error, which hides the
+  project's other type errors until you fix it.
+- Other problems in the file are type errors (`TS1360`) at the affected line, with tyfigo's code and message in the text, and
+  the project's other errors are still reported:
+
+```txt
+config/app.config.yaml(11,1): error TS1360: Type '"tyfigo1002: Map keys must be unique"' does not satisfy the expected type 'never'.
+config/app.config.yaml(13,6): error TS1360: Type '"tyfigo1007: Invalid placeholder at 'bad'"' does not satisfy the expected type 'never'.
+src/extra.ts(1,7): error TS2322: Type 'string' is not assignable to type 'number'.
+```
+
+See [Type checking](/docs/type-checking).
 
 ## At run time
 
-A config import that has problems throws when it is evaluated, and the import fails:
+`load()`, `loadSync()` and a direct config import throw a `ConfigModuleError` when the files or the environment have problems:
 
 ```txt
 ConfigModuleError: Invalid config /srv/app/config/app.config.yaml
-/srv/app/config/app.production.config.yaml:3:3 - 'server.hostname' is not in app.config.yaml; environment and local files can only override existing keys (unknown-key)
-/srv/app/config/app.production.config.yaml:4:11 - Expected array at 'features' as in app.config.yaml, got number (type-mismatch)
+/srv/app/config/app.production.config.yaml:2:3 - 'server.hostname' is not in app.config.yaml; layers can only override existing keys (unknown-key)
+/srv/app/config/app.config.yaml:5:8 - Environment variable 'DATABASE_URL' is not set (missing-variable)
 ```
 
-The error has `_tag: 'ConfigModuleError'`, the base `file`, and the `problems` array, each with `file`, `line`, `column`,
-`message` and `code`.
+The error has the base `file` and the `problems` array, each with `file`, `line`, `column`, `message` and `code`. A direct
+import that throws fails the import.
 
 ## In builds
 
-Bundler plugins fail the build with the same message. Server bundles leave `missing-variable` and `placeholder-type` to the
-start of the server, since the variables come from where it runs.
+Bundler plugins fail the build with the same message. Server bundles leave `missing-variable`, `placeholder-type` and
+`config-dir-not-found` to the start of the server, since the variables and the mount come from where it runs.
 
 ## Schema errors
 
-`loadConfig` and `loadEnv` throw (and the Effect versions fail with) a
-[`ConfigValidationError`](/docs/schemas#configvalidationerror):
+When a schema rejects the value, `load()`, `loadConfig` and `loadEnv` throw a
+[`ConfigValidationError`](/docs/schemas#configvalidationerror), with the location the value came from:
 
 ```txt
-Invalid config /srv/app/config/app.config.yaml:
-  /srv/app/config/app.config.yaml:2:9 - server.port: Too small: expected number to be >=1
+ConfigValidationError: Invalid config /srv/app/config/app.config.yaml:
+  /srv/app/config/app.production.config.yaml:5:10 - database.pool.max: Invalid input: expected number, received string
 ```
+
+The Effect versions fail with `ConfigError` instead.
+
+## Redaction
+
+tyfigo can't know which variables are secrets, so it treats every environment value that reached the schema as one: every
+variable for `loadEnv`, and every variable substituted into the config for a config import or a contract, from the process
+environment or a `.env` file. The same rules apply to `ConfigValidationError`, `ConfigModuleError`, errors a schema throws,
+the Effect adapter, `tyfigo check` in text and JSON, and `tyfigo explain --show-values`:
+
+1. A value of 8 or more characters is replaced by `[redacted]` wherever it appears in a message, even inside a word.
+2. A value of 4 to 7 characters is replaced where it is a whole token: with `PASS=hunt3r`, `received hunt3r` becomes
+   `received [redacted]`, but `hunt3rs` is left alone.
+3. A value of 3 or fewer characters, a boolean-like word (`true`, `false`, `yes`, `no`, `on`, `off`) and a plain integer of up
+   to 7 characters are never treated as secrets. Integers with 8 or more characters are redacted like other long values.
+   `WORKERS=x`, `SHLVL=1`, `CI=true` and `LANG=en` leave messages readable, and
+   so does a short secret: use 8 or more characters for anything secret.
+4. A string with placeholders counts as a value when at least one set variable was substituted into it, so `token: ${PREFIX}${KEY}`
+   and `dsn: user_${PASS}` are redacted as a whole. A value that came only from a default, such as `${PORT:-3000}` with `PORT`
+   unset, is never redacted.
+5. A quoted run of 6 or more characters that is part of a value of 8 or more characters is replaced, so a validator that
+   prints a slice of its input, such as Valibot's `startsWith`, doesn't leak it: `but received "[redacted]"`.
+6. The lowercase, uppercase and trimmed forms of a value of 8 or more characters are redacted too. tyfigo can't follow any
+   other transform, such as a slice that isn't quoted, Base64 or a parsed URL's parts.
+
+When a schema throws, tyfigo throws a new `Error` with the redacted message, and keeps only the original's `name` and `code`
+when they are strings. `input`, `cause` and every other property are dropped, since Node prints them for an uncaught error.
+In the Effect adapter, a schema that throws fails with a `ConfigError` instead of dying with the raw error.
 
 ## Async schemas
 
-`loadConfig` and `loadEnv` throw a `TypeError` naming `loadConfigAsync` and `loadEnvAsync` when the schema validates
-asynchronously.
+`loadSync()`, `loadConfig` and `loadEnv` throw a `TypeError` when a schema validates asynchronously. Use `load()`,
+`loadConfigAsync` or `loadEnvAsync`.

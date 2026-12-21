@@ -32,18 +32,67 @@ In TOML, JSONC and JSON5 a placeholder has to be a string, so quote it:
 port = "${PORT:-3000}"
 ```
 
-## Whole values are typed
+## When placeholders resolve
 
-A value that is exactly one placeholder has the same type for tsc and at run time:
+The layers merge first, with placeholders still as text, and placeholders resolve on the merged value. A variable is only
+needed when its placeholder survives the merge:
 
-- **In the base file**, it has the type of its default. With `PORT=8080`, `port: ${PORT:-3000}` is the number `8080`. Without a
-  default (`${PORT}` or `${PORT:?message}`), it is a string, so `port: ${PORT}` is `'8080'`.
-- **In an environment or local file**, it has the type of the base key it overrides. If `app.config.yaml` has `port: 3000`,
-  `port: ${PORT}` in `app.production.config.yaml` is the number `8080`.
+```yaml title="config/app.config.yaml"
+auth:
+  token: ${DEV_TOKEN}
+```
+
+```yaml title="config/app.production.config.yaml"
+auth:
+  token: ${AUTH_TOKEN}
+```
+
+In production, only `AUTH_TOKEN` must be set. Placeholder syntax is still checked in every layer, including values a later
+layer replaces.
+
+## Decoded by the contract
+
+When a [contract](/docs/contracts) declares a variable in `env`, a value that is exactly one placeholder of it is decoded by
+the variable's schema:
+
+```ts title="config/app.ts"
+export default defineConfig({
+	file: new URL('./app.config.yaml', import.meta.url),
+	env: {
+		PORT: z.coerce.number().int().positive(),
+		DEBUG: z.stringbool(),
+	},
+	schema: z.object({ http: z.object({ port: z.number(), debug: z.boolean() }) }),
+});
+```
+
+```yaml title="config/app.config.yaml"
+http:
+  port: ${PORT:-3000} # a number: 3000, or PORT decoded
+  debug: ${DEBUG:-false} # a boolean
+```
+
+- The default (`3000`) is decoded the same way when the variable is unset or empty. tsc types `${DEBUG:-false}` as the
+  decoder's output, `boolean`, and checks it at its path, but doesn't read the default's text. `tyfigo check` decodes each
+  default and reports one the schema rejects, such as `${DEBUG:-maybe}`, as an `invalid-variable` problem at its line.
+- A placeholder inside a longer string (`url: http://localhost:${PORT}`) is substituted as text and stays a string.
+- A value the schema rejects is an `invalid-variable` problem at the placeholder.
+- With `env`, a placeholder of an undeclared variable is an `unknown-variable` problem, so a typo such as `${DATABSE_URL}`
+  fails before deployment.
+
+## Whole values are typed without a contract
+
+Without a declared schema for the variable, a value that is exactly one placeholder still gets a type, the same for tsc and
+at run time:
+
+- **In the base file**, it has the type of its default. With `PORT=8080`, `port: ${PORT:-3000}` is the number `8080`. Without
+  a default (`${PORT}` or `${PORT:?message}`), it is a string, so `port: ${PORT}` is `'8080'`.
+- **In an environment or local file**, it has the type of the base value it overrides. If `app.config.yaml` has
+  `port: 3000`, `port: ${PORT}` in `app.production.config.yaml` is the number `8080`. Its default must read as that type too:
+  tsc reports `port: ${PORT:-abc}` there, as the runtime would. Over a string base value, any default works.
 
 The variable is read with the file's own rules for that type (`true` is a boolean in YAML and TOML), and a value that doesn't
-read as that type is a problem. A placeholder inside a longer string stays a string: `url: http://localhost:${PORT}` is
-`'http://localhost:8080'`.
+read as that type is a `placeholder-type` problem. A placeholder inside a longer string stays a string.
 
 | In the base file                | Type      | With `PORT=8080`, `DEBUG=true`, `NAME=api` |
 | ------------------------------- | --------- | ------------------------------------------ |
@@ -53,45 +102,48 @@ read as that type is a problem. A placeholder inside a longer string stays a str
 | `name: ${NAME:?required}`       | `string`  | `'api'`                                    |
 | `url: http://localhost:${PORT}` | `string`  | `'http://localhost:8080'`                  |
 
-To get a number from a placeholder with no default, give it a default or validate it with a schema that coerces
-(`z.coerce.number()`, see [Schemas](/docs/schemas)).
+To get a number from a placeholder with no default, declare the variable in a contract's `env` with a schema that coerces.
 
 ## .env files
 
-Placeholders read from these files, each later one winning over the ones before it:
+Placeholders read from these files, each later one winning over the ones before it, the same order Next.js uses:
 
 1. `.env`
-2. `.env.local`
-3. `.env.<environment>`
+2. `.env.<environment>`
+3. `.env.local` (skipped when the environment is `test`, so tests don't depend on a developer's machine)
 4. `.env.<environment>.local`
 
-The real environment variables win over all of them. Each file is looked for next to the base config file first, then in the
-project root (the nearest folder with a `package.json`). `.env` files are parsed with Node's `util.parseEnv`.
+The real environment variables win over all of them. With no environment, only `.env` and `.env.local` are read. Each file is
+looked for next to the base config file first, then in the project root (the nearest folder with a `package.json`). `.env`
+files are parsed with Node's `util.parseEnv`, and a file larger than 1 MiB is a `file-too-large` problem.
 
-tyfigo never writes `process.env`. `.env` files only supply values to placeholders and to [`loadEnv`](/docs/schemas#loadenv); they are never imported as modules.
+Pass `envFiles: false` to `load()` (or to a plugin) to read no `.env` file. `tyfigo check` reads only the files you pass with
+`--dotenv`.
+
+tyfigo never writes `process.env`. `.env` files only supply values to placeholders and to [`loadEnv`](/docs/schemas#loadenv).
 
 <Callout title="Bundled servers">
-	A server bundle built with a bundler plugin reads `.env` files from the working directory when it starts, not from the
-	machine that built it. It picks its layers and `.env.<env>` files by `NODE_ENV` when it starts, unless the plugin's
-	`environment` option fixed them. See [Server bundles](/docs/browser-builds#server-bundles), and
-	[Browser builds](/docs/browser-builds) for what client bundles do.
+	A server bundle built with a bundler plugin reads `.env` files from its working directory when it starts, not from the
+	machine that built it. See [Server bundles](/docs/browser-builds#server-bundles), and [Browser
+	builds](/docs/browser-builds) for what client bundles do.
 </Callout>
 
 ## Problems
 
-A missing variable stops the import with every problem listed:
+Every problem is listed at once, at the placeholder:
 
 ```txt
-Invalid config /srv/app/config/app.config.yaml
+ConfigModuleError: Invalid config /srv/app/config/app.config.yaml
 /srv/app/config/app.config.yaml:5:8 - Environment variable 'DATABASE_URL' is not set (missing-variable)
+/srv/app/config/app.config.yaml:3:9 - Expected number at 'server.port' from environment variable 'PORT' (placeholder-type)
 ```
 
-A value that doesn't read as the placeholder's type is a `placeholder-type` problem, at the placeholder:
+| Code                  | When                                                                             |
+| --------------------- | -------------------------------------------------------------------------------- |
+| `missing-variable`    | A surviving `${VAR}` or `${VAR:?message}` has no value                           |
+| `unknown-variable`    | A contract declares `env`, and the placeholder names another variable            |
+| `invalid-variable`    | A declared variable's schema rejects the value                                   |
+| `placeholder-type`    | Without a declared schema, the value doesn't read as the placeholder's type      |
+| `invalid-placeholder` | A malformed placeholder such as `${1PORT}` or an unclosed `${PORT`, in any layer |
 
-```txt
-Invalid config /srv/app/config/app.config.yaml
-/srv/app/config/app.production.config.yaml:2:9 - Expected number at 'http.port', but environment variable 'PORT' is "abc" (placeholder-type)
-```
-
-A malformed placeholder such as `${1PORT}` or an unclosed `${PORT` is an `invalid-placeholder` problem, reported by tsc as
-well as at run time.
+Messages name the variable, never its value. Schema messages follow the [redaction policy](/docs/errors#redaction).

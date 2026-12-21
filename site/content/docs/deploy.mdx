@@ -1,0 +1,183 @@
+---
+title: Deploy and test
+description: Ship config in the image, mount per-deployment overrides with TYFIGO_CONFIG_DIR, and load test configs with load() options.
+icon: Container
+---
+
+## Packaged and mounted layers
+
+Commit the config files and ship them with the app. Everything that differs between deployments of the same environment
+(hostnames, pool sizes, feature flags) goes in a **mounted directory**, and secrets go in environment variables.
+
+Set `TYFIGO_CONFIG_DIR` (or the `dir` option of `load()` or a plugin) to a directory. After the packaged layers, tyfigo
+applies, when each exists:
+
+1. `<dir>/app.config.yaml`, the base file's name;
+2. `<dir>/app.<environment>.config.yaml`.
+
+For a `.config/app.yaml` base, the mounted names are `app.yaml` and `app.<environment>.yaml`.
+
+```txt
+config/app.config.yaml                  packaged base
+config/app.production.config.yaml       packaged, APP_ENV=production
+/etc/app/app.config.yaml                mounted
+/etc/app/app.production.config.yaml     mounted, APP_ENV=production
+```
+
+- The directory is read when the config loads: on `load()`, when a direct import is first evaluated, and when a bundled
+  server starts. Browser builds never read it.
+- If the directory doesn't exist, that is a `config-dir-not-found` problem, so a typo in a volume path fails at start-up.
+- If the packaged base is missing but the mounted one exists, the mounted file is the base, and the packaged environment and
+  local files still apply over it, before the mounted environment file. An image can ship no config at all.
+- Mounted files follow the same merge rules as packaged ones: without a schema they can only override existing keys.
+- `getConfigSource(config).layers` lists the mounted files that were applied, and `tyfigo explain` shows which file won.
+
+## Docker
+
+```dockerfile title="Dockerfile"
+FROM node:24-slim
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+COPY config ./config
+COPY src ./src
+CMD ["node", "src/main.ts"]
+```
+
+```bash
+docker run \
+	-e APP_ENV=production \
+	-e TYFIGO_CONFIG_DIR=/etc/app \
+	-e DATABASE_URL \
+	-v "$PWD/deploy/eu-west:/etc/app:ro" \
+	my-app
+```
+
+Local layers (`app.local.config.yaml`) never apply here: `APP_ENV=production` turns them off. Don't copy them into the image
+anyway; add `*.local.config.*` and `.env*.local` to `.dockerignore`.
+
+## Kubernetes
+
+Mount a ConfigMap as the config directory, and pass secrets as environment variables:
+
+```yaml title="deploy/configmap.yaml"
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+data:
+  app.production.config.yaml: |
+    database:
+      pool:
+        max: 50
+    features: [search, billing, exports]
+```
+
+```yaml title="deploy/deployment.yaml"
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app
+spec:
+  selector:
+    matchLabels: { app: app }
+  template:
+    metadata:
+      labels: { app: app }
+    spec:
+      containers:
+        - name: app
+          image: my-app
+          env:
+            - name: APP_ENV
+              value: production
+            - name: TYFIGO_CONFIG_DIR
+              value: /etc/app
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: app-secrets, key: database-url }
+          volumeMounts:
+            - name: config
+              mountPath: /etc/app
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: app-config
+```
+
+Each key of the ConfigMap becomes a file in `/etc/app`. The config is read once at start-up, so roll the deployment to pick up
+a changed ConfigMap.
+
+## Checking a deployment's config in CI
+
+`tyfigo check` reads no mounted directory in [structural mode](/docs/cli#structural-mode). To check the files you are about to
+mount, resolve with them:
+
+```bash
+TYFIGO_CONFIG_DIR=deploy/eu-west DATABASE_URL=postgres://ci/app \
+	npx tyfigo check --env production --process-env
+```
+
+Or put `TYFIGO_CONFIG_DIR` and placeholder values for the secrets in a file and pass it with `--dotenv`.
+
+## Server bundles
+
+A server built with a bundler plugin inlines the packaged layers and still reads `TYFIGO_CONFIG_DIR`, `APP_ENV`, `.env` files
+and environment variables when it starts, so one build can be deployed to every environment. See
+[Server bundles](/docs/browser-builds#server-bundles).
+
+### Bundling an app that loads a contract
+
+A contract's `new URL('./app.config.yaml', import.meta.url)` is resolved when the bundle runs, so it points next to the bundle,
+not at your `config` folder. Bundlers don't copy the config files. Either copy them to the bundle's directory, or point
+`TYFIGO_CONFIG_DIR` at them:
+
+```bash
+cp config/*.config.yaml dist/
+# or
+TYFIGO_CONFIG_DIR=config node dist/main.mjs
+```
+
+When neither exists, `load()` names the path it tried:
+
+```txt
+ConfigModuleError: Invalid config /srv/app/dist/app.config.yaml
+/srv/app/dist/app.config.yaml:1:1 - Cannot find /srv/app/dist/app.config.yaml. Copy the config files there, for example next to a bundled app, or set TYFIGO_CONFIG_DIR to the directory that has app.config.yaml. (file-not-found)
+```
+
+## Testing
+
+`load()` takes everything a test needs as options, so a test never depends on the machine's environment or files:
+
+```ts title="src/server.test.ts"
+import { expect, test } from 'vitest';
+
+import contract from '../config/app.ts';
+
+test('starts with the test config', async () => {
+	const config = await contract.load({
+		environment: 'test',
+		env: { DATABASE_URL: 'postgres://localhost/test' },
+		envFiles: false,
+		local: false,
+		overrides: { server: { port: 4000 } },
+	});
+	expect(config.server.port).toBe(4000);
+});
+```
+
+| Option        | In tests                                                                                            |
+| ------------- | --------------------------------------------------------------------------------------------------- |
+| `environment` | Picks `app.test.config.yaml`, whatever `APP_ENV` and `NODE_ENV` say                                 |
+| `env`         | Replaces `process.env`, which is then neither read nor written                                      |
+| `envFiles`    | `false` reads no `.env` file                                                                        |
+| `local`       | `false` ignores a developer's `app.local.config.yaml`                                               |
+| `dir`         | A fixture directory to test mounted overrides; without it, `TYFIGO_CONFIG_DIR` from `env` applies   |
+| `overrides`   | A deep partial of the schema's input, applied last, before placeholders resolve and the schema runs |
+
+The result is validated, so an override the schema rejects throws a `ConfigValidationError`.
+
+Direct config imports in tests use the `test` environment: Jest sets `NODE_ENV=test`, and the Vite plugin uses Vitest's `test`
+mode. `app.test.config.yaml` and `.env.test` apply, and `.env.local` is skipped. See [Jest](/docs/runtimes/jest) and
+[Vite and Vitest](/docs/bundlers/vite#vitest).

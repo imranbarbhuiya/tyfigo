@@ -1,6 +1,6 @@
 import { getNodeValue, parseTree, printParseErrorCode } from 'jsonc-parser';
 
-import { ParseContext } from './format.ts';
+import { defineFormat, ParseContext } from './format.ts';
 
 import type { Path } from '../positions.ts';
 import type { Format, ParseResult } from './format.ts';
@@ -15,27 +15,37 @@ const errorMessage = (error: ParseError) => {
 	return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
-const walk = (context: ParseContext, node: Node, path: Path) => {
+const walk = (context: ParseContext, node: Node, path: Path): unknown => {
+	if ((node.type === 'object' || node.type === 'array') && context.tooDeep(path.length + 1, nodeRange(node))) {
+		return undefined;
+	}
 	if (node.type === 'object') {
-		const seen = new Set<string>();
+		const result: Record<string, unknown> = {};
 		for (const property of node.children ?? []) {
 			const [key, value] = property.children ?? [];
 			if (key?.type !== 'string') continue;
 			const name = String(key.value);
-			if (seen.has(name)) context.problem(nodeRange(key), 'duplicate-key', `Duplicate key '${name}'`);
-			seen.add(name);
+			if (!context.safeKey(name, nodeRange(key))) continue;
+			if (Object.hasOwn(result, name)) {
+				context.problem(nodeRange(key), 'duplicate-key', `Duplicate key '${name}'`);
+			}
+
 			const childPath = [...path, name];
 			const keyRange = nodeRange(key);
 			context.add(childPath, keyRange, value ? nodeRange(value) : [keyRange[1], keyRange[1]]);
-			if (value) walk(context, value, childPath);
+			if (value) result[name] = walk(context, value, childPath);
 		}
+		return result;
 	} else if (node.type === 'array') {
+		const items: unknown[] = [];
 		for (const [index, item] of (node.children ?? []).entries()) {
 			const childPath = [...path, index];
 			context.add(childPath, nodeRange(item), nodeRange(item));
-			walk(context, item, childPath);
+			items.push(walk(context, item, childPath));
 		}
+		return items;
 	}
+	return getNodeValue(node);
 };
 
 const parse = (text: string, file = ''): ParseResult => {
@@ -55,8 +65,7 @@ const parse = (text: string, file = ''): ParseResult => {
 	}
 	if (!root) return context.result(undefined);
 	context.add([], nodeRange(root), nodeRange(root));
-	walk(context, root, []);
-	return context.result(getNodeValue(root));
+	return context.result(walk(context, root, []));
 };
 
 const parseScalar = (text: string): unknown => {
@@ -68,4 +77,4 @@ const parseScalar = (text: string): unknown => {
 	}
 };
 
-export const jsonc: Format = { name: 'jsonc', parse, parseScalar };
+export const jsonc: Format = defineFormat({ name: 'jsonc', parse, parseScalar });

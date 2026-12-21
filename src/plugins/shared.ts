@@ -3,15 +3,15 @@ import { load } from '../runtime/load.ts';
 
 import type { LoadOptions, LoadResult, LoadTarget } from '../runtime/load.ts';
 
-export interface TyfigoPluginOptions {
+export interface TyfigoPluginOptions extends Pick<LoadOptions, 'local' | 'dir' | 'envFiles'> {
 	/**
 	 * Overrides the detected target. `browser` inlines the base and environment files and fails on placeholders and on imports of
-	 * `loadEnv` and the other exports that need Node.js. `server` inlines the base, local and every environment's files, and picks
+	 * `loadEnv` and the other exports that need Node.js. `server` inlines the base and every environment's files, and picks
 	 * the environment's files and reads `.env` files and environment variables when the bundle runs.
 	 */
 	readonly target?: LoadTarget | undefined;
 	/**
-	 * The environment name. A server bundle reads `NODE_ENV` when it starts unless this is set, which fixes it. Browser builds
+	 * The environment name. A server bundle reads `APP_ENV` then `NODE_ENV` when it starts unless this is set, which fixes it. Browser builds
 	 * and the Vite dev server default to the bundler's mode where it has one (Vite, webpack, Rspack, Rsbuild), otherwise `NODE_ENV`.
 	 */
 	readonly environment?: string | undefined;
@@ -43,16 +43,37 @@ export interface WebpackLikeCompiler {
 export const isServerPlatform = (platform: WebpackLikePlatform): boolean => platform.node === true && !platform.web;
 
 const nodeOnlyExports: Readonly<Record<string, readonly string[]>> = {
-	tyfigo: ['loadEnv', 'loadEnvAsync'],
+	tyfigo: ['defineConfig', 'loadEnv', 'loadEnvAsync'],
 	'tyfigo/effect': ['loadEnv', 'layerEnv', 'configProviderFromFile', 'layerConfigProviderFromFile'],
 };
 
 const tyfigoSource = /\bfrom\s*["'](tyfigo(?:\/effect)?)["']/gu;
 
-export const tyfigoImportPattern = /["']tyfigo(?:\/effect)?["']/u;
+// Whitespace or comments.
+const gap = String.raw`(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*`;
+
+const tyfigoDynamicImport = new RegExp(
+	String.raw`\b(?:import|require)${gap}\(${gap}(["'\x60])(tyfigo(?:\/effect)?)\1${gap}[,)]`,
+	'gu',
+);
+
+export const tyfigoImportPattern = /["'`]tyfigo(?:\/effect)?["'`]/u;
 
 const usesNamespaceMember = (code: string, namespace: string, name: string) =>
 	new RegExp(String.raw`(?<![\w$.])${namespace.replaceAll('$', String.raw`\$`)}\s*\??\.\s*${name}\b`, 'u').test(code);
+
+const location = (code: string, id: string, index: number) => {
+	const before = code.slice(0, index);
+	return `${id}:${before.split('\n').length}:${index - before.lastIndexOf('\n')}`;
+};
+
+const nodeOnlyMessage = (where: string, name: string, source: string) => {
+	const reason =
+		name === 'defineConfig'
+			? `${name} from '${source}' declares a contract, and contracts are server-only: they read files and environment variables with Node.js.`
+			: `${name} from '${source}' reads files and environment variables with Node.js, so it cannot run in a browser bundle.`;
+	return `${where} - ${reason} Call it in server code, or set the tyfigo plugin's target option to 'server' if this bundle runs on a server.`;
+};
 
 const namedSpecifiers = (clause: string): string[] => {
 	const open = clause.indexOf('{');
@@ -82,13 +103,16 @@ export const findNodeOnlyImports = (code: string, id: string): string[] => {
 			(name) =>
 				specifiers.includes(name) || (namespace !== undefined && usesNamespaceMember(code, namespace, name)),
 		);
-		const before = code.slice(0, start);
-		const location = `${id}:${before.split('\n').length}:${start - before.lastIndexOf('\n')}`;
-		for (const name of used) {
-			messages.push(
-				`${location} - ${name} from '${source}' reads files and environment variables with Node.js, so it cannot run in a browser bundle. Call it in server code, or set the tyfigo plugin's target option to 'server' if this bundle runs on a server.`,
-			);
-		}
+		for (const name of used) messages.push(nodeOnlyMessage(location(code, id, start), name, source));
+	}
+	// The exports of an import() or require() can be reached in too many ways to follow, so any mention of a Node.js-only name
+	// in the file counts as a use.
+	for (const match of code.matchAll(tyfigoDynamicImport)) {
+		const source = match[2] ?? '';
+		const used = (nodeOnlyExports[source] ?? []).filter((name) =>
+			new RegExp(String.raw`(?<![\w$])${name}\b`, 'u').test(code),
+		);
+		for (const name of used) messages.push(nodeOnlyMessage(location(code, id, match.index), name, source));
 	}
 	return messages;
 };

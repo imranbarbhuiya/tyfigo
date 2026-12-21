@@ -13,6 +13,9 @@ import { makeProject } from '../helpers.ts';
 
 export type Entry = 'client' | 'server' | 'bad' | 'plain';
 
+const requireBanner =
+	"import { createRequire as __tyfigoCreateRequire } from 'node:module';\nconst require = __tyfigoCreateRequire(import.meta.url);";
+
 const runtimeDirectory = { path: '' };
 
 /**
@@ -30,9 +33,7 @@ export const useRuntime = (): { readonly path: string } => {
 			platform: 'node',
 			format: 'esm',
 			mainFields: ['module', 'main'],
-			banner: {
-				js: "import { createRequire as __tyfigoCreateRequire } from 'node:module';\nconst require = __tyfigoCreateRequire(import.meta.url);",
-			},
+			banner: { js: requireBanner },
 			outfile: runtime.path,
 			logLevel: 'silent',
 		});
@@ -75,6 +76,10 @@ export const usePackage = (): { readonly path: string } => {
 					],
 					bundle: true,
 					platform: condition === 'browser' ? 'browser' : 'node',
+					// The core's CommonJS dependencies need `require`, and jsonc-parser's UMD `main` cannot be bundled.
+					...(condition === 'browser'
+						? {}
+						: { mainFields: ['module', 'main'], banner: { js: requireBanner } }),
 					format: 'esm',
 					outfile: join(pkg.path, target),
 					logLevel: 'silent',
@@ -143,18 +148,16 @@ export const runBundle = async (file: string, cwd: string, nodeEnv?: string): Pr
 export const expectServerOutput = async (file: string, fixture: string, environment?: string) => {
 	const output = await readFile(file, 'utf8');
 	expect(output).not.toContain(JSON.stringify(fixture).slice(0, -1));
-	expect(output).toContain('local-server');
+	expect(output).not.toContain('local-server');
 	if (environment === undefined) expect(output).toContain('staging');
 	else expect(output).not.toContain('staging');
 
 	const deploy = await makeProject({ '.env': 'SECRET=deployed', '.env.production': 'PORT=8080' });
 	await copyFile(file, join(deploy, basename(file)));
-	const production = { port: 8_080, secret: 'deployed', name: 'local-server', tier: 'production' };
+	const production = { port: 8_080, secret: 'deployed', name: 'production', tier: 'production' };
 	expect(await runBundle(basename(file), deploy, 'production')).toEqual(production);
 	expect(await runBundle(basename(file), deploy)).toEqual(
-		environment === undefined
-			? { port: 3_000, secret: 'deployed', name: 'local-server', tier: 'base' }
-			: production,
+		environment === undefined ? { port: 3_000, secret: 'deployed', name: 'base', tier: 'base' } : production,
 	);
 };
 
@@ -173,14 +176,14 @@ export const configDirectoryFiles: Record<string, string> = {
 };
 
 /**
- * Asserts that a server build of {@link configDirectoryFiles} adds the local file and reads `.env` files where it runs.
+ * Asserts that a server build of {@link configDirectoryFiles} excludes the local file and reads `.env` files where it runs.
  */
 export const expectConfigDirectoryServerOutput = async (server: string) => {
 	const deploy = await makeProject({ '.env.production': 'PORT=8080' });
 	await copyFile(server, join(deploy, 'server.mjs'));
 	expect(await runBundle('server.mjs', deploy, 'production')).toEqual({
 		port: 8_080,
-		name: 'local-server',
+		name: 'base',
 		tier: 'production',
 	});
 };

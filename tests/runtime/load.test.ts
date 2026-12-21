@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { configSource, getConfigSource, load } from '../../src/runtime/index.ts';
+import { getConfigSource, load } from '../../src/runtime/index.ts';
 import { makeProject } from '../helpers.ts';
 
 import type { ConfigModuleError } from '../../src/runtime/index.ts';
@@ -54,32 +54,30 @@ describe('load (server)', () => {
 		const result = load(file, { target: 'server', environment: 'production', runtime });
 		expect(result.problems).toEqual([]);
 		expect(result.code).toBe(
-			`import { resolveConfigModule } from ${JSON.stringify(runtime)};\n\nexport default resolveConfigModule(${JSON.stringify(file)}, { environment: "production" });\n`,
+			`import { resolveConfigModule } from ${JSON.stringify(runtime)};\n\nexport default resolveConfigModule(${JSON.stringify(file)}, {"environment":"production"});\n`,
 		);
 
 		const config = (await evaluate(root, result.code)) as Record<string, unknown>;
-		expect(config).toEqual({ port: 2_000, db: { host: 'real', pool: 20 }, name: 'local' });
+		expect(config).toEqual({ port: 2_000, db: { host: 'real', pool: 20 }, name: 'app' });
 		expect(Object.isFrozen(config)).toBe(true);
 		expect(Object.isFrozen(config.db)).toBe(true);
 		expect(Object.keys(config)).toEqual(['port', 'db', 'name']);
 
 		const source = getConfigSource(config);
-		expect(source).toBe((config as { [configSource]: unknown })[configSource]);
+		expect(Object.getOwnPropertySymbols(config)).toEqual([]);
 		expect(source?.file).toBe(file);
 		expect(source?.environment).toBe('production');
-		expect(source?.layers).toEqual([
-			file,
-			join(root, 'config/app.production.config.yaml'),
-			join(root, 'app.local.config.yaml'),
-		]);
+		expect(source?.layers).toEqual([file, join(root, 'config/app.production.config.yaml')]);
 		expect(source?.envFiles).toEqual([join(root, '.env'), join(root, '.env.production')]);
 		expect(source?.position(['db', 'pool'])).toEqual({
 			file: join(root, 'config/app.production.config.yaml'),
 			line: 2,
 			column: 9,
 		});
-		expect(source?.position(['db', 'missing'])).toEqual({ file, line: 3, column: 3 });
-		expect(source?.position(['name'])).toEqual({ file: join(root, 'app.local.config.yaml'), line: 1, column: 7 });
+		// A path the file doesn't have is located at the key of its nearest ancestor.
+		expect(source?.position(['db', 'missing'])).toEqual({ file, line: 2, column: 1 });
+		expect(source?.position(['db'])).toEqual({ file, line: 2, column: 1 });
+		expect(source?.position(['name'])).toEqual({ file, line: 5, column: 7 });
 	});
 
 	it('uses NODE_ENV when no environment is given', async () => {
@@ -98,22 +96,22 @@ describe('load (server)', () => {
 		const root = await makeProject({
 			'package.json': '{}',
 			'app.config.yaml': 'db:\n  host: ${DB_HOST}\n  user: ${DB_USER:?set DB_USER}\n',
-			'app.local.config.yaml': 'db:\n  hots: x\n',
+			'app.test.config.yaml': 'db:\n  hots: x\n',
 		});
 		const result = load(join(root, 'app.config.yaml'), { target: 'server', runtime });
 		const error = await evaluateError(root, result.code);
-		expect(error._tag).toBe('ConfigModuleError');
+		expect(error.name).toBe('ConfigModuleError');
 		expect(error.problems.map((problem) => problem.code)).toEqual([
-			'missing-variable',
-			'missing-variable',
 			'unknown-key',
+			'missing-variable',
+			'missing-variable',
 		]);
 		expect(error.message).toBe(
 			[
 				`Invalid config ${join(root, 'app.config.yaml')}`,
+				`${join(root, 'app.test.config.yaml')}:2:3 - 'db.hots' is not in app.config.yaml; layers can only override existing keys (unknown-key)`,
 				`${join(root, 'app.config.yaml')}:2:9 - Environment variable 'DB_HOST' is not set (missing-variable)`,
 				`${join(root, 'app.config.yaml')}:3:9 - set DB_USER (missing-variable)`,
-				`${join(root, 'app.local.config.yaml')}:2:3 - 'db.hots' is not in app.config.yaml; environment and local files can only override existing keys (unknown-key)`,
 			].join('\n'),
 		);
 	});
@@ -134,7 +132,7 @@ describe('load (server)', () => {
 		expect(error.message).toBe(
 			[
 				`Invalid config ${join(root, 'app.config.toml')}`,
-				`${join(root, 'app.production.config.toml')}:1:12 - Expected number at 'timeout', but environment variable 'TIMEOUT' is "abc" (placeholder-type)`,
+				`${join(root, 'app.production.config.toml')}:1:12 - Expected number at 'timeout' from environment variable 'TIMEOUT' (placeholder-type)`,
 			].join('\n'),
 		);
 	});
@@ -150,14 +148,10 @@ describe('load (server)', () => {
 		expect(result.watchFiles).toEqual([
 			join(config, 'app.config.jsonc'),
 			join(config, 'app.test.config.jsonc'),
-			join(config, 'app.local.config.jsonc'),
-			join(root, 'app.local.config.jsonc'),
-			join(config, 'app.test.local.config.jsonc'),
-			join(root, 'app.test.local.config.jsonc'),
+
 			join(config, '.env'),
 			join(root, '.env'),
-			join(config, '.env.local'),
-			join(root, '.env.local'),
+
 			join(config, '.env.test'),
 			join(root, '.env.test'),
 			join(config, '.env.test.local'),
@@ -173,14 +167,10 @@ describe('load (server)', () => {
 		expect(result.watchFiles).toEqual([
 			join(config, 'app.toml'),
 			join(config, 'app.test.toml'),
-			join(config, 'app.local.toml'),
-			join(root, '.config/app.local.toml'),
-			join(config, 'app.test.local.toml'),
-			join(root, '.config/app.test.local.toml'),
+
 			join(api, '.env'),
 			join(root, '.env'),
-			join(api, '.env.local'),
-			join(root, '.env.local'),
+
 			join(api, '.env.test'),
 			join(root, '.env.test'),
 			join(api, '.env.test.local'),
@@ -204,7 +194,7 @@ describe('load (browser)', () => {
 		const root = await makeProject({
 			'package.json': '{}',
 			'.env': 'NAME=from-env',
-			'app.config.yaml': 'name: app\nlimits:\n  max: 5\n  ratio: .inf\ntags: [a]\nempty: {}\n"__proto__": 1\n',
+			'app.config.yaml': 'name: app\nlimits:\n  max: 5\n  ratio: .inf\ntags: [a]\nempty: {}\n',
 			'app.production.config.yaml': 'limits:\n  max: 10\n',
 			'app.local.config.yaml': 'name: local\n',
 		});
@@ -223,7 +213,6 @@ describe('load (browser)', () => {
 				'\t\t"a",',
 				'\t]),',
 				'\t"empty": Object.freeze({}),',
-				'\t["__proto__"]: 1,',
 				'});',
 				'',
 			].join('\n'),
@@ -231,7 +220,7 @@ describe('load (browser)', () => {
 
 		const config = (await evaluate(root, result.code)) as Record<string, unknown>;
 		expect(Object.getPrototypeOf(config)).toBe(Object.prototype);
-		expect(Object.hasOwn(config, '__proto__')).toBe(true);
+		expect(Object.hasOwn(config, '__proto__')).toBe(false);
 		expect(Object.isFrozen(config.limits)).toBe(true);
 		expect(getConfigSource(config)).toBeUndefined();
 	});
@@ -289,25 +278,25 @@ describe('load (bundled server)', () => {
 		expect(result.problems).toEqual([]);
 		expect(result.code).not.toContain(root);
 		expect(result.code).not.toContain('staging');
-		expect(result.watchFiles).toContain(join(root, '.env.production'));
+		expect(result.watchFiles).not.toContain(join(root, '.env.production'));
 
 		const deploy = await makeProject({ '.env': 'DB_HOST=deployed', '.env.production': 'PORT=8080' });
 		vi.spyOn(process, 'cwd').mockReturnValue(deploy);
 		const config = (await evaluate(root, result.code)) as Record<string, unknown>;
-		expect(config).toEqual({ port: 8_080, db: { host: 'deployed', pool: 20 }, name: 'local' });
+		expect(config).toEqual({ port: 8_080, db: { host: 'deployed', pool: 20 }, name: 'app' });
 		expect(Object.isFrozen(config.db)).toBe(true);
 
+		// The bundle's project-relative paths resolve against the directory the app runs in.
 		const source = getConfigSource(config);
-		expect(source?.file).toBe('config/app.config.yaml');
+		expect(source?.file).toBe(join(deploy, 'config/app.config.yaml'));
 		expect(source?.environment).toBe('production');
 		expect(source?.layers).toEqual([
-			'config/app.config.yaml',
-			'config/app.production.config.yaml',
-			'app.local.config.yaml',
+			join(deploy, 'config/app.config.yaml'),
+			join(deploy, 'config/app.production.config.yaml'),
 		]);
 		expect(source?.envFiles).toEqual([join(deploy, '.env'), join(deploy, '.env.production')]);
 		expect(source?.position(['db', 'pool'])).toEqual({
-			file: 'config/app.production.config.yaml',
+			file: join(deploy, 'config/app.production.config.yaml'),
 			line: 2,
 			column: 9,
 		});
@@ -338,23 +327,25 @@ describe('load (bundled server)', () => {
 		const root = await makeProject({
 			'package.json': '{}',
 			'app.config.toml': 'url = "${DATABASE_URL}"\nname = "${NAME:?set NAME}"\n',
-			'app.local.config.toml': 'url = 1\n',
+			'app.staging.config.toml': 'url = 1\n',
 		});
 		const invalid = load(join(root, 'app.config.toml'), { target: 'server', bundle: true, runtime });
 		expect(invalid.problems.map((problem) => problem.code)).toEqual(['type-mismatch']);
 		expect(invalid.code).toMatch(/^throw new Error\(/u);
 
-		await writeFile(join(root, 'app.local.config.toml'), 'url = "local"\n');
+		await writeFile(join(root, 'app.staging.config.toml'), 'url = "local"\n');
 		const result = load(join(root, 'app.config.toml'), { target: 'server', bundle: true, runtime });
 		expect(result.problems).toEqual([]);
 
-		vi.spyOn(process, 'cwd').mockReturnValue(await makeProject({}));
+		const deploy = await makeProject({});
+		vi.spyOn(process, 'cwd').mockReturnValue(deploy);
 		const error = await evaluateError(root, result.code);
+		const file = join(deploy, 'app.config.toml');
 		expect(error.message).toBe(
 			[
-				'Invalid config app.config.toml',
-				"app.config.toml:1:8 - Environment variable 'DATABASE_URL' is not set (missing-variable)",
-				'app.config.toml:2:9 - set NAME (missing-variable)',
+				`Invalid config ${file}`,
+				`${file}:1:8 - Environment variable 'DATABASE_URL' is not set (missing-variable)`,
+				`${file}:2:9 - set NAME (missing-variable)`,
 			].join('\n'),
 		);
 	});
@@ -389,13 +380,6 @@ describe('load (bundled server)', () => {
 					environment: 'staging',
 					text: deployFiles['config/app.staging.config.yaml'],
 				},
-				{ file: 'app.local.config.yaml', kind: 'local', text: deployFiles['app.local.config.yaml'] },
-				{
-					file: 'app.production.local.config.yaml',
-					kind: 'environment-local',
-					environment: 'production',
-					text: deployFiles['app.production.local.config.yaml'],
-				},
 			],
 		};
 		expect(result.code).toBe(
@@ -403,16 +387,14 @@ describe('load (bundled server)', () => {
 		);
 
 		const production = await evaluateUnder(result.code, 'production');
-		expect(production).toEqual({ tier: 'production', db: { pool: 50 } });
+		expect(production).toEqual({ tier: 'production', db: { pool: 5 } });
 		expect(getConfigSource(production)?.layers).toEqual([
-			'config/app.config.yaml',
-			'config/app.production.config.yaml',
-			'app.local.config.yaml',
-			'app.production.local.config.yaml',
+			join(process.cwd(), 'config/app.config.yaml'),
+			join(process.cwd(), 'config/app.production.config.yaml'),
 		]);
-		expect(await evaluateUnder(result.code, 'staging')).toEqual({ tier: 'staging', db: { pool: 10 } });
-		expect(await evaluateUnder(result.code, 'development')).toEqual({ tier: 'base', db: { pool: 10 } });
-		expect(await evaluateUnder(result.code, '')).toEqual({ tier: 'base', db: { pool: 10 } });
+		expect(await evaluateUnder(result.code, 'staging')).toEqual({ tier: 'staging', db: { pool: 5 } });
+		expect(await evaluateUnder(result.code, 'development')).toEqual({ tier: 'base', db: { pool: 5 } });
+		expect(await evaluateUnder(result.code, '')).toEqual({ tier: 'base', db: { pool: 5 } });
 	});
 
 	it('uses only the base file when no environment file matches at run time', async () => {
@@ -424,7 +406,7 @@ describe('load (bundled server)', () => {
 		const result = load(join(root, 'app.config.yaml'), { target: 'server', bundle: true, runtime });
 		const config = await evaluateUnder(result.code, 'preview');
 		expect(config).toEqual({ tier: 'base' });
-		expect(getConfigSource(config)?.layers).toEqual(['app.config.yaml']);
+		expect(getConfigSource(config)?.layers).toEqual([join(process.cwd(), 'app.config.yaml')]);
 	});
 
 	it('keeps the environment it was built for', async () => {
@@ -437,24 +419,19 @@ describe('load (bundled server)', () => {
 		});
 		expect(result.code).not.toContain('production');
 		const config = await evaluateUnder(result.code, 'production');
-		expect(config).toEqual({ tier: 'staging', db: { pool: 10 } });
+		expect(config).toEqual({ tier: 'staging', db: { pool: 5 } });
 		expect(getConfigSource(config)?.environment).toBe('staging');
 	});
 
-	it('watches the layer and .env files of every environment it found and of NODE_ENV', async () => {
+	it('watches only packaged files in server bundles', async () => {
 		const root = await makeProject(deployFiles);
 		vi.stubEnv('NODE_ENV', 'development');
 		const result = load(join(root, 'config/app.config.yaml'), { target: 'server', bundle: true, runtime });
-		expect(result.watchFiles).toEqual(
-			expect.arrayContaining([
-				join(root, 'config/app.production.config.yaml'),
-				join(root, 'config/app.staging.config.yaml'),
-				join(root, 'app.production.local.config.yaml'),
-				join(root, 'app.staging.local.config.yaml'),
-				join(root, '.env.staging'),
-				join(root, 'config/app.development.config.yaml'),
-			]),
-		);
+		expect(result.watchFiles).toEqual([
+			join(root, 'config/app.config.yaml'),
+			join(root, 'config/app.production.config.yaml'),
+			join(root, 'config/app.staging.config.yaml'),
+		]);
 	});
 
 	it('reports problems in every environment file when it builds', async () => {
@@ -466,8 +443,101 @@ describe('load (bundled server)', () => {
 		vi.stubEnv('NODE_ENV', 'production');
 		const result = load(join(root, 'config/app.config.yaml'), { target: 'server', bundle: true, runtime });
 		expect(result.problems.map((problem) => [relative(root, problem.file), problem.code])).toEqual([
-			[join('app.preview.local.config.yaml'), 'unknown-key'],
 			[join('config', 'app.staging.config.yaml'), 'type-mismatch'],
 		]);
 	});
+});
+
+describe('environment boundaries', () => {
+	it('rejects traversal before generating any paths, including bundle watch files', async () => {
+		const root = await makeProject({ 'app.config.yaml': 'x: true' });
+		const file = join(root, 'app.config.yaml');
+		const environment = '../../secret-sentinel';
+		for (const options of [
+			{ target: 'browser' },
+			{ target: 'server' },
+			{ target: 'server', bundle: true },
+		] as const) {
+			const result = load(file, { ...options, environment });
+			expect(result.problems).toMatchObject([{ code: 'invalid-environment' }]);
+			expect(result.watchFiles).toEqual([file]);
+			expect(result.code).not.toContain('secret-sentinel');
+		}
+		const bundle = load(file, { target: 'server', bundle: true, runtime });
+		vi.stubEnv('APP_ENV', environment);
+		const error = await evaluateError(root, bundle.code);
+		expect(error.problems).toMatchObject([{ code: 'invalid-environment' }]);
+		expect(error.message).not.toContain('secret-sentinel');
+	});
+
+	it('never packages local or mounted layers and reads APP_ENV and the mount at runtime', async () => {
+		const sentinel = 'sentinel-secret';
+		const root = await makeProject({
+			'app.config.yaml': 'n: 1\nname: ${MISSING}\nflag: base',
+			'app.qa.config.yaml': 'flag: qa',
+			'app.local.config.yaml': `name: ${sentinel}`,
+			'app.qa.local.config.yaml': `name: ${sentinel}`,
+			'build/app.config.yaml': `name: ${sentinel}`,
+		});
+		vi.stubEnv('TYFIGO_CONFIG_DIR', join(root, 'build'));
+		const file = join(root, 'app.config.yaml');
+		for (const environment of [undefined, 'qa']) {
+			const result = load(file, { target: 'server', bundle: true, environment, local: true, runtime });
+			expect(result.problems).toEqual([]);
+			expect(result.code).not.toContain(sentinel);
+			expect(result.code).not.toContain('.local.config.yaml');
+		}
+		const local = load(file, { target: 'server', bundle: true, environment: 'local', local: true, runtime });
+		expect(local.problems).toMatchObject([{ code: 'invalid-environment' }]);
+		expect(local.code).not.toContain(sentinel);
+		const result = load(file, { target: 'server', bundle: true, runtime });
+		const deploy = await makeProject({ 'app.config.yaml': 'n: 2\nname: mounted', 'app.qa.config.yaml': 'n: 3' });
+		vi.stubEnv('APP_ENV', 'qa');
+		vi.stubEnv('TYFIGO_CONFIG_DIR', deploy);
+		const config = await evaluateUnder(result.code, 'production');
+		expect(config).toEqual({ n: 3, name: 'mounted', flag: 'qa' });
+		const source = getConfigSource(config);
+		expect(source?.layers).toEqual([
+			join(process.cwd(), 'app.config.yaml'),
+			join(process.cwd(), 'app.qa.config.yaml'),
+			join(deploy, 'app.config.yaml'),
+			join(deploy, 'app.qa.config.yaml'),
+		]);
+		expect(source?.position(['n'])).toEqual({ file: join(deploy, 'app.qa.config.yaml'), line: 1, column: 4 });
+	});
+
+	it('keeps bad substitutions out of thrown errors and problems', async () => {
+		const secret = 'sentinel-secret';
+		const root = await makeProject({
+			'app.config.yaml': 'port: ${TYFIGO_TEST_PORT:-80}',
+			'.env': `TYFIGO_TEST_PORT=${secret}`,
+		});
+		const result = load(join(root, 'app.config.yaml'), { target: 'server', runtime });
+		const error = await evaluateError(root, result.code);
+		expect(error.problems).toMatchObject([{ code: 'placeholder-type' }]);
+		expect(error.message).toContain('TYFIGO_TEST_PORT');
+		expect(error.message).toContain('number');
+		expect(error.message).not.toContain(secret);
+		expect(JSON.stringify(error)).not.toContain(secret);
+	});
+});
+
+it('defers a mount-only bundled base until deployment', async () => {
+	const root = await makeProject({ 'package.json': '{}' });
+	const result = load(join(root, 'app.config.yaml'), { target: 'server', bundle: true, runtime });
+	expect(result.problems).toEqual([]);
+	const deploy = await makeProject({ 'app.config.yaml': 'name: mounted' });
+	vi.stubEnv('TYFIGO_CONFIG_DIR', deploy);
+	expect(await evaluateUnder(result.code, 'production')).toEqual({ name: 'mounted' });
+});
+
+it('keeps a packaged environment layer when the packaged base is mounted at runtime', async () => {
+	const root = await makeProject({ 'package.json': '{}', 'app.production.config.yaml': 'tier: packaged\n' });
+	const result = load(join(root, 'app.config.yaml'), { target: 'server', bundle: true, runtime });
+	expect(result.problems).toEqual([]);
+	expect(result.code).toContain('app.production.config.yaml');
+	const deploy = await makeProject({ 'app.config.yaml': 'tier: mounted\nname: app\n' });
+	vi.stubEnv('TYFIGO_CONFIG_DIR', deploy);
+	const config = await evaluateUnder(result.code, 'production');
+	expect(config).toEqual({ tier: 'packaged', name: 'app' });
 });

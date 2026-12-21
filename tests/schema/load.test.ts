@@ -1,6 +1,7 @@
 import { chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import * as v from 'valibot';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import { z } from 'zod';
 
@@ -8,26 +9,29 @@ import { validationError } from './helpers.ts';
 
 import { ConfigValidationError, loadConfig, loadConfigAsync, loadEnv, loadEnvAsync } from '../../src/index.ts';
 import { resolveConfigModule } from '../../src/runtime/resolve.ts';
+import { setConfigSource } from '../../src/runtime/source.ts';
 import { makeProject } from '../helpers.ts';
+
+import type { ConfigSource } from '../../src/index.ts';
 
 const file = '/project/app.config.yaml';
 
-const withSource = <T extends object>(value: T, positions: Record<string, readonly [number, number]>): T =>
-	Object.defineProperty(value, Symbol.for('tyfigo.source'), {
-		value: {
-			file,
-			environment: undefined,
-			layers: [file],
-			envFiles: [],
-			position: (path: readonly (string | number)[]) => {
-				for (let depth = path.length; depth >= 0; depth--) {
-					const position = positions[JSON.stringify(path.slice(0, depth))];
-					if (position) return { file, line: position[0], column: position[1] };
-				}
-				return undefined;
-			},
+const withSource = <T extends object>(value: T, positions: Record<string, readonly [number, number]>): T => {
+	setConfigSource(value, {
+		file,
+		environment: undefined,
+		layers: [file],
+		envFiles: [],
+		position: (path: readonly (string | number)[]) => {
+			for (let depth = path.length; depth >= 0; depth--) {
+				const position = positions[JSON.stringify(path.slice(0, depth))];
+				if (position) return { file, line: position[0], column: position[1] };
+			}
+			return undefined;
 		},
 	});
+	return value;
+};
 
 const schema = z.object({ server: z.object({ port: z.number().min(1), host: z.string() }) });
 
@@ -73,9 +77,9 @@ describe('loadConfig', () => {
 	});
 
 	it('ignores a malformed source', () => {
-		const config = Object.defineProperty({ server: { port: 0, host: 'a' } }, Symbol.for('tyfigo.source'), {
-			value: { file: 1 },
-		});
+		const config = { server: { port: 0, host: 'a' } };
+		// Another copy of tyfigo shares the registry, so its sources are checked before use.
+		setConfigSource(config, { file: 1 } as unknown as ConfigSource);
 		const error = validationError(() => loadConfig(config, schema));
 		expect(error.subject).toBe('config');
 		expect(error.issues[0]?.location).toBeUndefined();
@@ -130,4 +134,97 @@ describe('loadEnv', () => {
 		expect(() => loadEnv(env, { cwd, env: {} })).toThrow(TypeError);
 		await expect(loadEnvAsync(env, { cwd, env: {} })).resolves.toEqual({ A: '1' });
 	});
+});
+
+describe('validation redaction', () => {
+	const secret = 'secret-sentinel-000';
+	const echo = z
+		.string()
+		.superRefine((value, context) =>
+			context.addIssue({ code: 'custom', message: `invalid ${value} and ${value}` }),
+		);
+
+	it('redacts all substituted strings inside an issue and preserves the source location', async () => {
+		const root = await makeProject({
+			'.env': `TOKEN=${secret}`,
+			'app.config.yaml': 'url: https://${USER}:${TOKEN}@example.org',
+		});
+		const file = join(root, 'app.config.yaml');
+		const config = resolveConfigModule(file, { env: { USER: 'sentinel-user' } }) as { url: string };
+		const schema = z.object({ url: echo });
+		const error = validationError(() => loadConfig(config, schema));
+		expect(error.issues).toEqual([
+			{ path: ['url'], message: 'invalid [redacted] and [redacted]', location: `${file}:1:6` },
+		]);
+		expect(error.message).not.toContain(secret);
+		expect(JSON.stringify(error)).not.toContain(secret);
+		await expect(loadConfigAsync(config, schema)).rejects.toThrow(error.message);
+	});
+
+	it('redacts dotenv and real environment values in sync and async validation', async () => {
+		const cwd = await makeProject({ '.env': `TOKEN=${secret}` });
+		const schema = z.object({ TOKEN: echo, SHORT: echo });
+		const options = { cwd, env: { SHORT: 'secret-sentinel' } };
+		const error = validationError(() => loadEnv(schema, options));
+		expect(error.issues.map((issue) => issue.message)).toEqual([
+			'invalid [redacted] and [redacted]',
+			'invalid [redacted] and [redacted]',
+		]);
+		expect(error.message).not.toContain(secret);
+		await expect(loadEnvAsync(schema, options)).rejects.toThrow(error.message);
+	});
+
+	it('redacts every value when an issue path is nested or absent', () => {
+		const longSecret = 'mysql://admin:s3cr3tpassw0rd@db/x';
+		const shortSecret = 's3cr3t';
+		const schema = z.object({ TOKEN: z.string(), OTHER: z.string() }).superRefine((value, context) => {
+			context.addIssue({
+				code: 'custom',
+				path: ['nested', 'TOKEN'],
+				message: `received ${value.TOKEN} and ${value.OTHER} and ${longSecret}`,
+			});
+		});
+		const error = validationError(() =>
+			loadEnv(schema, { env: { TOKEN: longSecret, OTHER: shortSecret }, envFiles: false }),
+		);
+		const message = error.issues[0]?.message ?? '';
+		expect(message).not.toContain(longSecret);
+		expect(message).not.toContain(shortSecret);
+		expect(message).toContain('[redacted]');
+	});
+
+	it('redacts transformed and forwarded issue messages', () => {
+		const secret = 'mysql://admin:s3cr3tpassw0rd@db/x';
+		const schema = v.pipe(
+			v.object({ TOKEN: v.string(), OTHER: v.string() }),
+			v.transform((value) => ({ db: { url: value.TOKEN }, other: value.OTHER })),
+			v.forward(
+				v.check(
+					() => false,
+					(issue) => `forwarded ${String(issue.input.db.url)} ${issue.input.other}`,
+				),
+				['db', 'url'],
+			),
+		);
+		const error = validationError(() =>
+			loadEnv(schema, { env: { TOKEN: secret, OTHER: 'oth3r' }, envFiles: false }),
+		);
+		expect(error.message).not.toContain(secret);
+		expect(error.message).not.toContain('oth3r');
+	});
+});
+
+it('sanitizes thrown and rejected validation messages', async () => {
+	const options = { env: { TOKEN: 'tyfigo-sentinel' }, envFiles: false };
+	const standard = {
+		version: 1,
+		vendor: 'test',
+		validate: () => {
+			throw new Error(`failed ${options.env.TOKEN}`);
+		},
+	} as const;
+	expect(() => loadEnv({ '~standard': standard }, options)).toThrow('failed [redacted]');
+	await expect(
+		loadEnvAsync({ '~standard': { ...standard, validate: async () => standard.validate() } }, options),
+	).rejects.toThrow('failed [redacted]');
 });

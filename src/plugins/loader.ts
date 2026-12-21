@@ -29,6 +29,8 @@ export default function tyfigoLoader(this: TyfigoLoaderContext, source: string):
 	const result = loadConfigImport(this.resourcePath, {
 		target,
 		bundle: true,
+		dir: options.dir,
+		envFiles: options.envFiles,
 		environment: options.environment,
 		runtime: options.runtime,
 	});

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 import { loadConfigImport } from './shared.ts';
 
-import { formatProblems, resolveConfigSync } from '../core/index.ts';
+import { formatProblems, resolveConfig } from '../core/index.ts';
 import { valueLiteral } from '../runtime/load.ts';
 
 import type { TyfigoPluginOptions } from './shared.ts';
@@ -15,12 +15,11 @@ const generate = (file: string, options: TransformOptions<TyfigoJestOptions | un
 	if (options.supportsStaticESM) {
 		return loadConfigImport(file, {
 			target: 'server',
-			environment: config.environment,
-			runtime: config.runtime,
+			...config,
 		}).code;
 	}
 
-	const result = resolveConfigSync(file, { environment: config.environment });
+	const result = resolveConfig(file, config);
 	if (result.problems.length > 0) {
 		throw new Error(`Invalid config ${result.file}\n${formatProblems(result.problems)}`);
 	}

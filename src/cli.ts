@@ -1,0 +1,10 @@
+#!/usr/bin/env node
+import process from 'node:process';
+
+import { main } from './cli/main.ts';
+
+process.exitCode = await main(process.argv.slice(2), {
+	cwd: process.cwd(),
+	stdout: (text) => process.stdout.write(text),
+	stderr: (text) => process.stderr.write(text),
+});

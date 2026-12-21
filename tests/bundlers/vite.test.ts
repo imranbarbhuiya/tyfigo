@@ -91,7 +91,7 @@ describe('vite', () => {
 		try {
 			const result = await server.environments.ssr.transformRequest(join(fixture, 'server.config.yaml'));
 			expect(result?.code).toContain(
-				`.resolveConfigModule)(${JSON.stringify(join(fixture, 'server.config.yaml'))}, { environment: "production" })`,
+				`.resolveConfigModule)(${JSON.stringify(join(fixture, 'server.config.yaml'))}, {"environment":"production"})`,
 			);
 			expect([...server.environments.ssr.pluginContainer.watchFiles]).toContain(
 				join(fixture, 'server.production.config.yaml'),

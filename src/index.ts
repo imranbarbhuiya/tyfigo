@@ -1,25 +1,55 @@
-import { Effect } from 'effect';
+import { toStandardSchema } from './effect/standard.ts';
+import { envInput } from './env.ts';
+import { configOptions, validateSync, validateAsync } from './schema.ts';
 
-import { decodeEnv } from './env.ts';
+import type { ConfigSchema, LoadEnvOptions, LooseInput, SchemaInput, SchemaOutput } from './schema.ts';
 
-import type { ConfigSchema, LoadEnvOptions, SchemaOutput } from './schema.ts';
-
-export * from './index.browser.ts';
+export type {
+	LocatedSpan,
+	Path,
+	Problem,
+	ProblemCode,
+	ResolvedConfig,
+	ResolvedLayer,
+	ResolveOptions,
+	Span,
+} from './core/index.ts';
+export * from './contract/index.ts';
+export { ConfigModuleError } from './runtime/resolve.ts';
+export { ConfigValidationError } from './schema.ts';
+export type {
+	ConfigIssue,
+	ConfigSchema,
+	ConfigSource,
+	LoadEnvOptions,
+	LooseInput,
+	SchemaInput,
+	SchemaOutput,
+} from './schema.ts';
 
 /**
- * Validates `.env`, `.env.local`, `.env.<environment>` and `.env.<environment>.local` with the real environment on top.
- * Never writes `process.env`.
- *
- * @throws {@link ConfigValidationError} listing every issue and every `.env` file that could not be read.
- * @throws TypeError when the schema validates asynchronously; use {@link loadEnvAsync} for those.
+ * Validates a config import with a Standard Schema or a service-free Effect Schema.
  */
-export const loadEnv = <S extends ConfigSchema>(schema: S, options: LoadEnvOptions = {}): SchemaOutput<S> =>
-	Effect.runSync(decodeEnv(schema, { ...options, async: false }));
+export const loadConfig = <S extends ConfigSchema>(config: LooseInput<SchemaInput<S>>, schema: S): SchemaOutput<S> =>
+	validateSync(toStandardSchema(schema), config, configOptions(config));
+
+export const loadConfigAsync = async <S extends ConfigSchema>(
+	config: LooseInput<SchemaInput<S>>,
+	schema: S,
+): Promise<SchemaOutput<S>> => validateAsync(toStandardSchema(schema), config, configOptions(config));
 
 /**
- * {@link loadEnv} for schemas that may validate asynchronously.
+ * Validates dotenv files and the real environment without modifying process.env.
  */
+export const loadEnv = <S extends ConfigSchema>(schema: S, options: LoadEnvOptions = {}): SchemaOutput<S> => {
+	const { value, validation } = envInput(options);
+	return validateSync(toStandardSchema(schema), value, validation);
+};
+
 export const loadEnvAsync = async <S extends ConfigSchema>(
 	schema: S,
 	options: LoadEnvOptions = {},
-): Promise<SchemaOutput<S>> => Effect.runPromise(decodeEnv(schema, { ...options, async: true }));
+): Promise<SchemaOutput<S>> => {
+	const { value, validation } = envInput(options);
+	return validateAsync(toStandardSchema(schema), value, validation);
+};

@@ -2,226 +2,198 @@
 
 # tyfigo
 
-**Typed, validated application config for TypeScript.**
+**Catch configuration mistakes before deployment.**
 
 [![GitHub](https://img.shields.io/github/license/imranbarbhuiya/tyfigo)](https://github.com/imranbarbhuiya/tyfigo/blob/main/LICENSE)
 [![npm](https://img.shields.io/npm/v/tyfigo?color=crimson&logo=npm&style=flat-square)](https://www.npmjs.com/package/tyfigo)
 
 </div>
 
-`import config from './app.config.yaml'` gives you the config for the current environment: the base file merged with
-`app.<env>.config.yaml` and your local overrides, `${PLACEHOLDERS}` filled in from `.env` files and the real environment, and
-the result deep-frozen. The type comes from the file through a TypeScript 7.1 content mapper that runs inside `tsc` and the
-editor, so there is no codegen step, and a wrong key or value in any layer is reported at its line in the config file. Add a
-Standard Schema (Zod, Valibot, ArkType, …) or an Effect Schema when you need ranges, URLs, enums or required variables.
+tyfigo loads layered config files (`app.config.yaml`, then `app.production.config.yaml`, then a mounted override) with
+`${PLACEHOLDERS}` filled from `.env` files and the environment. A contract file declares the environments, the environment
+variables and a schema. `tyfigo check` checks every environment in CI and reports each mistake at its line in the config
+file, before the app starts anywhere.
 
 Read the documentation at [tyfigo.vercel.app](https://tyfigo.vercel.app).
 
 ## Install
 
-tyfigo needs TypeScript 7.1, the first release with content mappers, and Node 24 or later (or Bun).
+Node 24 or later, or Bun.
 
 ```bash
 npm i tyfigo
-npm i -D typescript@7.1.0-beta
 ```
 
-## Register the content mapper
+## Five minutes
 
-```jsonc
-// tsconfig.json
-{
-	"compilerOptions": {
-		"module": "nodenext",
-		"strict": true,
-		"noEmit": true,
-		"allowImportingTsExtensions": true,
-		"skipLibCheck": true,
-		"types": ["node"],
+```bash
+npx tyfigo init
+```
+
+This writes `config/app.ts` (the contract), `config/app.config.yaml` and `config/app.production.config.yaml`. When Zod,
+Valibot or ArkType is installed, the contract starts with a schema in it. Grow the schema with the config, and declare the
+environment variables the files use (Effect Schema works too):
+
+```ts
+// config/app.ts
+import { defineConfig } from 'tyfigo';
+import { z } from 'zod';
+
+export default defineConfig({
+	file: new URL('./app.config.yaml', import.meta.url),
+	environments: ['development', 'test', 'production'],
+	env: {
+		PORT: z.coerce.number().int().positive(),
+		DATABASE_URL: z.url(),
 	},
-	"contentMappers": [
-		{
-			"package": "tyfigo",
-			"extensions": [
-				".config.yaml",
-				".config.yml",
-				".config.toml",
-				".config.jsonc",
-				".config.json5",
-				".config.ini",
-				".config.properties",
-				".config.xml",
-			],
-		},
-	],
-	"include": ["src", "config"],
-}
+	schema: z.object({
+		server: z.object({ host: z.string(), port: z.number().int().positive() }),
+		database: z.object({ url: z.string(), pool: z.object({ max: z.number().int().positive() }) }),
+		features: z.array(z.string()),
+	}),
+});
 ```
-
-`tsc` runs content mappers only with `--runExternalCode`:
-
-```json
-{
-	"scripts": {
-		"typecheck": "tsc --noEmit --runExternalCode"
-	}
-}
-```
-
-Including `config` makes tsc check environment and local files even when no code imports them directly. TypeScript 7 defaults `types` to `[]`, so list `node` (or `bun`) yourself. `skipLibCheck` keeps tsc from checking the bundler types that the plugin declarations reference, which you only have installed for the bundler you use.
-
-## Example
 
 ```yaml
 # config/app.config.yaml
 server:
-    host: localhost
-    port: ${PORT:-3000}
+  host: localhost
+  port: ${PORT:-3000}
 database:
-    url: ${DATABASE_URL}
-    pool:
-        max: 5
+  url: ${DATABASE_URL}
+  pool:
+    max: 5
 features: [search]
 ```
 
 ```yaml
 # config/app.production.config.yaml
 server:
-    port: 8080
-    hostname: 0.0.0.0
+  host: 0.0.0.0
 database:
-    pool:
-        max: twenty
-features: [search, 42]
+  pool:
+    max: twenty
+features: [search, billing]
 ```
 
-```ts
-// src/main.ts
-import config from '../config/app.config.yaml';
-
-const port: string = config.server.port;
-```
-
-The type of `config` comes from the base file, widened so other environments can change values:
-
-```ts
-// const config: {
-//   readonly server: { readonly host: string; readonly port: number };
-//   readonly database: { readonly url: string; readonly pool: { readonly max: number } };
-//   readonly features: readonly string[];
-// }
-```
-
-and `tsc --noEmit --runExternalCode` reports each mistake at its line in the YAML or the code:
+Check every environment, without reading any `.env` file or secret:
 
 ```txt
-config/app.production.config.yaml(3,5): error TS2353: Object literal may only specify known properties, and 'hostname' does not exist in type '{ readonly host?: string | undefined; readonly port?: number | undefined; }'.
-config/app.production.config.yaml(6,9): error TS2322: Type 'string' is not assignable to type 'number'.
-config/app.production.config.yaml(7,20): error TS2322: Type 'number' is not assignable to type 'string'.
-src/main.ts(3,7): error TS2322: Type 'number' is not assignable to type 'string'.
+$ npx tyfigo check config/app.ts
+ok   config/app.ts (development), 1 value unchecked
+ok   config/app.ts (test), 1 value unchecked
+config/app.production.config.yaml:5:10 [schema] database.pool.max: Invalid input: expected number, received string
+fail config/app.ts (production): 1 problem, 1 value unchecked
+Unchecked values come from environment variables without a default. Check them with --dotenv or --process-env.
 ```
 
-Without a schema, the types are strict and widened: an environment file can't add a key (so there are no optional sections),
-`logLevel: info` is `string` rather than `'info' | 'debug'`, a placeholder without a default is `string`, and a `loadConfig`
-mismatch is reported at the call rather than on the YAML line. A schema handles each of these; see
-[What tsc checks without a schema](https://tyfigo.vercel.app/docs/type-checking#what-tsc-checks-without-a-schema).
+`DATABASE_URL` has no default, so it stays unchecked until you pass `--dotenv .env` or `--process-env`. The exit code is 0
+when clean, 1 on problems and 2 on usage errors. A schema that throws on the unchecked values makes the result `incomplete`,
+which also exits 1 unless you pass `--allow-incomplete`.
 
-`database.url` has no default, so set `DATABASE_URL` (in `.env` or the environment) before you run the example. Without it, the import fails
-with `Environment variable 'DATABASE_URL' is not set (missing-variable)`.
-
-Layers are read in this order, each one winning over the last: `app.config.yaml`, `app.<env>.config.yaml`,
-`app.local.config.yaml`, `app.<env>.local.config.yaml`. The environment is `NODE_ENV` unless you pass `environment`.
-Placeholders (`${VAR}`, `${VAR:-default}`, `${VAR:?message}`) read `.env`, `.env.local`, `.env.<env>` and `.env.<env>.local`,
-with real environment variables on top. tyfigo never writes `process.env`.
-
-## Schemas
-
-`loadConfig` validates a config import and `loadEnv` validates environment variables, with any Standard Schema or an Effect
-Schema. Errors list every issue with the `file:line:column` the value came from.
+Load the config in your app:
 
 ```ts
-import { loadConfig, loadEnv } from 'tyfigo';
-import { z } from 'zod';
+import contract from '../config/app.ts';
 
-import config from '../config/app.config.yaml';
-
-const Config = z.object({
-	server: z.object({ host: z.string(), port: z.number().int().positive() }),
-	database: z.object({ url: z.url({ protocol: /^postgres$/ }) }),
-});
-
-const settings = loadConfig(config, Config);
-const env = loadEnv(z.object({ NODE_ENV: z.enum(['development', 'production', 'test']).default('development') }));
+const config = await contract.load();
+config.server.port; // number
 ```
 
-`loadConfigAsync` and `loadEnvAsync` take async schemas.
+`load()` picks the environment from `APP_ENV`, then `NODE_ENV`, merges the layers, decodes `${PORT}` through its schema,
+validates the result and returns it deep-frozen. `loadSync()` does the same synchronously.
 
-## Effect
+## Upgrade: type checking inside the config files
 
-`tyfigo/effect` has the same loaders returning Effects that fail with a typed `ConfigError`, plus `ConfigService`, layers and a
-`ConfigProvider` that reads a config file. See [Effect](https://tyfigo.vercel.app/docs/effect).
+With TypeScript 7.1, tyfigo's content mapper types config imports and checks every layer against the contract in `tsc`
+and the editor:
 
-## Runtimes and bundlers
+```bash
+npm i -D typescript@^7.1.2
+```
 
-| Target                       | Setup                                                                                                | Example                                                                        |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| Node 24+                     | `node --import tyfigo/register src/main.ts`                                                          | [node](https://github.com/imranbarbhuiya/tyfigo/tree/main/examples/node)       |
-| Bun                          | `preload = ["tyfigo/bun"]` in `bunfig.toml`; `plugins: [tyfigo()]` from `tyfigo/bun` in `Bun.build`  | [bun](https://github.com/imranbarbhuiya/tyfigo/tree/main/examples/bun)         |
-| nub                          | `"preload": ["tyfigo/register"]` in `nub.jsonc`                                                      | [nub](https://github.com/imranbarbhuiya/tyfigo/tree/main/examples/nub)         |
-| Vite and Vitest              | `plugins: [tyfigo()]` from `tyfigo/vite`                                                             | [vite](https://github.com/imranbarbhuiya/tyfigo/tree/main/examples/vite)       |
-| Next.js (webpack, Turbopack) | `export default withTyfigo({})` from `tyfigo/next`                                                   | [next](https://github.com/imranbarbhuiya/tyfigo/tree/main/examples/next)       |
-| esbuild and tsup             | `plugins: [tyfigo()]` (tsup: `esbuildPlugins`) from `tyfigo/esbuild`                                 | [esbuild](https://github.com/imranbarbhuiya/tyfigo/tree/main/examples/esbuild) |
-| Rollup                       | `plugins: [tyfigo({ target: 'server' })]` from `tyfigo/rollup` (defaults to browser)                 |                                                                                |
-| Rolldown and tsdown          | `plugins: [tyfigo()]` from `tyfigo/rolldown`                                                         |                                                                                |
-| webpack                      | `plugins: [tyfigo()]` from `tyfigo/webpack`                                                          | [webpack](https://github.com/imranbarbhuiya/tyfigo/tree/main/examples/webpack) |
-| Rspack and Rsbuild           | `plugins: [tyfigo()]` from `tyfigo/rspack` or `tyfigo/rsbuild`                                       | [rspack](https://github.com/imranbarbhuiya/tyfigo/tree/main/examples/rspack)   |
-| Jest                         | `'tyfigo/jest'` as the `transform` for config files, with their extensions in `moduleFileExtensions` | [jest](https://github.com/imranbarbhuiya/tyfigo/tree/main/examples/jest)       |
+```jsonc
+// tsconfig.json, next to your compilerOptions
+{
+	"contentMappers": [
+		{ "package": "tyfigo", "options": { "contracts": { "config/app.config.yaml": "config/app.ts" } } },
+	],
+	"include": ["src", "config"],
+}
+```
 
-Browser builds get the base and environment files inlined, and a `${VAR}` placeholder or an import of `loadEnv` in a client bundle
-fails the build. Server bundles are built once and deployed anywhere: they inline the base, local and every environment's
-files, pick the layers by `NODE_ENV` when they start (unless the plugin's `environment` option fixes it), and read `.env` files
-and environment variables then. See [Server bundles](https://tyfigo.vercel.app/docs/browser-builds#server-bundles).
+```txt
+$ npx tsc --noEmit --runExternalCode
+config/app.production.config.yaml(5,5): error TS2322: Type 'string' is not assignable to type 'number'.
+```
 
-`next build` can't pass `--runExternalCode` to its type check, so `withTyfigo` turns Next's check off and runs
-`tsc --noEmit --runExternalCode` itself after the compile. See [Next.js](https://tyfigo.vercel.app/docs/bundlers/next).
+`bun check --no-script --runExternalCode` reports the same errors. See
+[Type checking](https://tyfigo.vercel.app/docs/type-checking) and [Editor setup](https://tyfigo.vercel.app/docs/editor-setup).
 
-## Formats
+The mapper follows the contract map for inherited tsconfigs. A dotted base such as `my.app.config.yaml` can be used by its
+contract and its layers, but only `contract.load()` can load it, so tsc reports any use of its default export:
+`Property 'port' does not exist on type 'unique symbol'`.
+Use the contract's named type only for type-only layer checks. A dotted base's default export is a sentinel and cannot be used as
+the loaded configuration value.
 
-tyfigo reads seven formats under eight suffixes, since YAML takes both `.config.yaml` and `.config.yml`.
+## Why tyfigo
 
-| Suffix                        | Format        |
-| ----------------------------- | ------------- |
-| `.config.yaml`, `.config.yml` | YAML          |
-| `.config.toml`                | TOML          |
-| `.config.jsonc`               | JSONC         |
-| `.config.json5`               | JSON5         |
-| `.config.ini`                 | INI           |
-| `.config.properties`          | `.properties` |
-| `.config.xml`                 | XML           |
+|                                        | tyfigo                             | Motherload                | node-config             | c12                        | t3-env                                         |
+| -------------------------------------- | ---------------------------------- | ------------------------- | ----------------------- | -------------------------- | ---------------------------------------------- |
+| What it is                             | Layered app config with a CI check | Static data-file importer | Layered app config      | Layered config loader      | Environment variable validation                |
+| Layered files per environment          | Yes, plus a mounted directory      | No                        | Yes                     | Yes                        | No                                             |
+| Schema validation at run time          | Standard Schema or Effect Schema   | No                        | No                      | Standard Schema            | Environment variables only; never reads `.env` |
+| tsc errors at the line in YAML or TOML | Yes, checked against the schema    | Types the data `as const` | No                      | No                         | No                                             |
+| Checks every environment in CI         | `tyfigo check`                     | No                        | No                      | No                         | No                                             |
+| Reading a value                        | Typed object                       | Typed object              | `config.get('db.host')` | Object from `loadConfig()` | Typed object                                   |
 
-Plain `.json` isn't supported: it's a built-in TypeScript extension, so no content mapper can claim `.json`, `.config.json` or
-`.config/<name>.json` (tsc reports `TS18066`). Rename the file to `.config.jsonc`; every JSON file is valid JSONC.
+## Deployment
 
-### A `.config` directory
+Bake the config files into the image and mount per-deployment overrides at run time:
 
-Config files can also live in a `.config` folder with plain extensions: `.config/app.yaml` is a base file and
-`.config/app.production.yaml`, `.config/app.local.yaml` and `.config/app.production.local.yaml` are its layers. Every runtime and
-bundler loads them by path with no setup, and `.yaml` files elsewhere are left alone. `.env` files are read from the folder
-that contains `.config`.
+```bash
+docker run -e APP_ENV=production -e TYFIGO_CONFIG_DIR=/etc/app -v ./prod-config:/etc/app:ro my-app
+```
 
-Type-checking them is opt-in: add the plain extensions you use to tyfigo's `extensions` (`".yaml"` next to the `.config.*`
-suffixes) and include `".config/*"`. tyfigo then owns that extension, so it can't be combined with another mapper (such as
-Motherload) for it, and every other `.yaml` file is typed as plain data, with no layers or placeholders. See
-[A `.config` directory](https://tyfigo.vercel.app/docs/config-files#a-config-directory) and the
-[config-dir example](https://github.com/imranbarbhuiya/tyfigo/tree/main/examples/config-dir).
+With `TYFIGO_CONFIG_DIR=/etc/app`, tyfigo applies `/etc/app/app.config.yaml` and then `/etc/app/app.production.config.yaml`
+over the packaged layers, when the config loads. Local layers (`app.local.config.yaml`) apply only in development and never
+in CI. See [Deploy](https://tyfigo.vercel.app/docs/deploy).
 
-## tyfigo and Motherload
+## Testing
 
-[Motherload](https://motherload.dev) also imports data files through TypeScript 7.1 content mappers, but it is a general data
-loader: import any `.yaml`, `.toml`, `.csv`, `.md` or other data file and get its contents, typed as `as const` would type them. tyfigo claims `*.config.*` files (and, opt-in, a `.config` folder) and is for the settings your app reads at start-up: widened
-types, layered environment files checked against the base, placeholders and schema validation. They can share a project,
-since TypeScript gives each extension one owner and the longest suffix wins, so tyfigo can own `.config.yaml` while
-Motherload owns `.yaml`. See [tyfigo and Motherload](https://tyfigo.vercel.app/docs#tyfigo-and-motherload).
+`load()` takes the environment, variables and overrides as options, and never reads or writes `process.env` when you pass
+`env`:
+
+```ts
+const config = await contract.load({
+	environment: 'test',
+	env: { DATABASE_URL: 'postgres://localhost/test' },
+	envFiles: false,
+	overrides: { server: { port: 4000 } },
+});
+```
+
+## Security
+
+- Problems name variables, never their values. Schema messages, errors a schema throws, `tyfigo check` and
+  `tyfigo explain --show-values` replace environment values with `[redacted]`: values of 8 or more characters anywhere
+  (also lowercased, uppercased, trimmed, or as a quoted slice of 6 or more characters), values of 4 to 7 characters as whole
+  tokens, and whole strings a set variable was substituted into. Values of 3 or fewer characters, booleans and plain integers of
+  up to 7 characters, plus defaults, are never treated as secrets, so give secrets at least 8 characters. Other transforms can't be tracked. A thrown
+  schema error is replaced by a new `Error` without `input`, `cause` or other properties. See
+  [Redaction](https://tyfigo.vercel.app/docs/errors#redaction).
+- Keys named `__proto__`, `constructor` or `prototype` are rejected in every format.
+- Cyclic YAML aliases are rejected, and a file may use at most 100 aliases.
+- Config and `.env` files larger than 1 MiB, and values nested deeper than 64 levels, are rejected.
+- Environment names must match `/^[A-Za-z0-9][A-Za-z0-9_-]*$/`, so `APP_ENV=../../etc` can't pick a file outside the config
+  directory, and `local` is reserved for the local layers.
+
+## Formats and integrations
+
+YAML, TOML, JSONC, JSON5, INI, `.properties` and XML, as `*.config.<ext>` files or in a `.config/` folder. Direct imports
+(`import config from './app.config.yaml'`) work in Node (`--import tyfigo/register`), Bun, nub, Jest, Vite, Next.js, esbuild,
+Rollup, Rolldown, webpack, Rspack and Rsbuild. `tyfigo/effect` is an [Effect](https://effect.website) adapter. See the
+[docs](https://tyfigo.vercel.app/docs) and the [examples](https://github.com/imranbarbhuiya/tyfigo/tree/main/examples).
 
 ## Buy me some doughnuts
 

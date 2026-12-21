@@ -1,18 +1,12 @@
 ---
 title: Bun
-description: Preload tyfigo/bun for bun run, bun test and Bun.build.
+description: Load a contract in Bun, or preload tyfigo/bun for config imports in bun run, bun test and Bun.build.
 ---
 
-Bun imports `.toml`, `.yaml` and a few other formats natively, without layering or placeholders. Preloading `tyfigo/bun`
-registers a Bun plugin that takes over `*.config.*` files and the files of a
-[`.config` directory](/docs/config-files#a-config-directory), and leaves every other `.yaml` or `.toml` file to Bun:
+## With a contract
 
-```toml title="bunfig.toml"
-preload = ["tyfigo/bun"]
-
-[test]
-preload = ["tyfigo/bun"]
-```
+A [contract](/docs/contracts) works in Bun with no setup. From the
+[bun example](https://github.com/imranbarbhuiya/tyfigo/tree/main/examples/bun):
 
 ```toml title="config/app.config.toml"
 name = "tyfigo-bun-example"
@@ -27,8 +21,30 @@ url = "${REDIS_URL}"
 ttl = 60
 ```
 
+```ts title="config/app.ts"
+import { defineConfig } from 'tyfigo';
+import { z } from 'zod';
+
+export default defineConfig({
+	file: new URL('./app.config.toml', import.meta.url),
+	environments: ['development', 'test', 'production'],
+	env: {
+		PORT: z.coerce.number().int().positive(),
+		REDIS_URL: z.url({ protocol: /^rediss?$/ }),
+	},
+	schema: z.object({
+		name: z.string(),
+		log_level: z.enum(['debug', 'info', 'warn', 'error']),
+		server: z.object({ port: z.number().int().positive(), idle_timeout: z.number().int().positive() }),
+		redis: z.object({ url: z.string(), ttl: z.number().int().positive() }),
+	}),
+});
+```
+
 ```ts title="src/main.ts"
-import config from '../config/app.config.toml';
+import contract from '../config/app.ts';
+
+const config = contract.loadSync();
 
 const listen: { port: number; idleTimeout: number } = {
 	port: config.server.port,
@@ -36,12 +52,32 @@ const listen: { port: number; idleTimeout: number } = {
 };
 ```
 
-For types, use `"types": ["bun"]` and `"skipLibCheck": true` alongside `contentMappers` in `tsconfig.json`, and type-check with
+Run `bunx tyfigo check` to check every environment. For the content mapper, use `"types": ["bun"]` and
+`"skipLibCheck": true` in `tsconfig.json`, and type-check with `bun check --no-script --runExternalCode` or
 `tsc --noEmit --runExternalCode`.
+
+Bun loads `.env` files into `process.env` on its own; tyfigo reads them itself either way and never writes `process.env`.
+
+## Direct imports
+
+Bun imports `.toml`, `.yaml` and a few other formats natively, without layering or placeholders. Preloading `tyfigo/bun`
+registers a Bun plugin that takes over `*.config.*` files and the files of a
+[`.config` directory](/docs/config-files#a-config-directory), and leaves every other `.yaml` or `.toml` file to Bun:
+
+```toml title="bunfig.toml"
+preload = ["tyfigo/bun"]
+
+[test]
+preload = ["tyfigo/bun"]
+```
+
+```ts title="src/main.ts"
+import config from '../config/app.config.toml';
+```
 
 ## Bun.build
 
-Pass the plugin to `Bun.build`:
+Pass the plugin to `Bun.build` to bundle direct imports:
 
 ```ts title="build.ts"
 import { tyfigo } from 'tyfigo/bun';
@@ -55,8 +91,5 @@ await Bun.build({
 ```
 
 A `browser` target inlines the base and environment files ([Browser builds](/docs/browser-builds)). Other targets inline the
-layer files of every environment, pick them by `NODE_ENV` and read `.env` files and environment variables when the bundle runs
+packaged layers of every environment and pick them by `APP_ENV`, then `NODE_ENV`, when the bundle runs
 ([Server bundles](/docs/browser-builds#server-bundles)). `tyfigo({ environment: 'production' })` fixes the environment.
-
-Bun loads `.env` files into `process.env` on its own; tyfigo reads them itself either way and never writes `process.env`.
-See the [bun example](https://github.com/imranbarbhuiya/tyfigo/tree/main/examples/bun).

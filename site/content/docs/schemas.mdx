@@ -4,9 +4,15 @@ description: Validate config imports and environment variables with Zod, Valibot
 icon: ListChecks
 ---
 
-The content mapper checks types. A schema adds the rules a file can't express (ranges, URLs, enums, required variables) and
-can transform values. tyfigo accepts any [Standard Schema](https://standardschema.dev) (Zod, Valibot, ArkType, …) and Effect
-Schema.
+A schema adds the rules a file can't express (ranges, URLs, enums, required sections) and can transform values. tyfigo
+accepts any [Standard Schema](https://standardschema.dev) (Zod, Valibot, ArkType, …) and Effect Schema. Effect Schemas need
+the optional `effect` peer dependency (`npm i effect`).
+
+With a [contract](/docs/contracts), put the schema in `defineConfig({ schema })` and the variables' schemas in `env`.
+`load()`, `tyfigo check` and the content mapper all use them. That is the recommended setup.
+
+`loadConfig` and `loadEnv` are the low-level helpers underneath, for a direct config import or for environment variables on
+their own:
 
 ```ts
 import { loadConfig, loadConfigAsync, loadEnv, loadEnvAsync, ConfigValidationError } from 'tyfigo';
@@ -35,10 +41,10 @@ const Config = z.object({
 const settings = loadConfig(config, Config);
 ```
 
-The config's type has to fit the schema's input type, so a schema that expects a string where the file has a number is a
-[type error at the call](/docs/type-checking#what-tsc-reports). Keys the schema doesn't list are allowed, and a widened `string`
+With the content mapper, the config's type has to fit the schema's input type, so a schema that expects a string where the
+file has a number is a [type error at the call](/docs/type-checking#loadconfig-with-a-direct-import). Keys the schema doesn't list are allowed, and a widened `string`
 fits a schema that expects literals such as `z.enum([...])`. See
-[What tsc checks without a schema](/docs/type-checking#what-tsc-checks-without-a-schema) for the cases a schema covers.
+[Without a contract](/docs/type-checking#without-a-contract) for the cases a contract covers.
 
 When validation fails it throws a `ConfigValidationError` that lists every issue, each with the `file:line:column` the value
 came from (the environment file that set it, if one did):
@@ -51,7 +57,7 @@ Invalid config /srv/app/config/app.config.yaml:
 
 ## loadEnv
 
-`loadEnv(schema, options?)` validates environment variables: `.env`, `.env.local`, `.env.<environment>` and
+`loadEnv(schema, options?)` validates environment variables: `.env`, `.env.<environment>`, `.env.local` (not in `test`) and
 `.env.<environment>.local`, with the real environment on top. It never writes `process.env`.
 
 ```ts
@@ -61,11 +67,12 @@ import { z } from 'zod';
 const env = loadEnv(z.object({ NODE_ENV: z.enum(['development', 'production', 'test']).default('development') }));
 ```
 
-| Option        | Default                 | Meaning                                                       |
-| ------------- | ----------------------- | ------------------------------------------------------------- |
-| `cwd`         | `process.cwd()`         | Where to look for `.env` files first, before the project root |
-| `environment` | `env.NODE_ENV`          | Picks `.env.<environment>` and `.env.<environment>.local`     |
-| `env`         | a copy of `process.env` | The real environment variables, which win over every file     |
+| Option        | Default                    | Meaning                                                       |
+| ------------- | -------------------------- | ------------------------------------------------------------- |
+| `cwd`         | `process.cwd()`            | Where to look for `.env` files first, before the project root |
+| `environment` | `APP_ENV`, then `NODE_ENV` | Picks `.env.<environment>` and `.env.<environment>.local`     |
+| `env`         | a copy of `process.env`    | The real environment variables, which win over every file     |
+| `envFiles`    | `true`                     | Set to `false` to read no `.env` file                         |
 
 All variables are strings, so use a schema that coerces (`z.coerce.number()`, `v.transform(Number)`, `Schema.FiniteFromString`)
 for numbers.
@@ -73,7 +80,8 @@ for numbers.
 ## Async schemas
 
 `loadConfig` and `loadEnv` are synchronous. A schema that validates asynchronously (an async refinement, for example) makes them
-throw a `TypeError`. Use `loadConfigAsync` and `loadEnvAsync`, which return promises.
+throw a `TypeError`. Use `loadConfigAsync` and `loadEnvAsync`, which return promises. For contracts, `load()` allows async
+schemas and `loadSync()` throws the same `TypeError`.
 
 ## Libraries
 
@@ -155,12 +163,19 @@ Effect Schemas are converted with `Schema.toStandardSchemaV1` and report every i
 
 ## ConfigValidationError
 
+A plain `Error` subclass, thrown by `loadConfig`, `loadEnv` and a contract's `load()` when the schema rejects the value.
+
 | Property  | Type                                                          |
 | --------- | ------------------------------------------------------------- |
-| `_tag`    | `'ConfigValidationError'`                                     |
+| `name`    | `'ConfigValidationError'`                                     |
 | `subject` | `'config /path/app.config.yaml'` or `'environment variables'` |
 | `issues`  | `readonly { path; message; location? }[]`                     |
 | `message` | Every issue, one per line                                     |
 
-`location` is `file:line:column` for a config import, or the file alone when the key has no position. For `loadEnv`, a `.env`
-file that can't be read is an issue too.
+`location` is `file:line:column` for a config import or a contract, or the file alone when the key has no position. For
+`loadEnv`, a `.env` file that can't be read is an issue too.
+
+Issue messages go through the [redaction policy](/docs/errors#redaction): environment values of 8 or more characters are
+replaced by `[redacted]` anywhere, values of 4 to 7 characters where they are a whole token, and values of 3 or fewer
+characters, booleans and plain integers of up to 7 characters stay readable, so `WORKERS=x` leaves `expected` alone. An
+integer of 8 or more characters is redacted like any other long value.

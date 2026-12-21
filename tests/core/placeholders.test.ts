@@ -230,6 +230,13 @@ describe('placeholder edge cases', () => {
 		]);
 	});
 
+	it('keeps the text of an invalid placeholder, which may be part of a secret, out of the message', () => {
+		const result = resolve(yaml, 'password: hunter2${secretTail\n');
+		expect(result.problems).toEqual([
+			expect.objectContaining({ code: 'invalid-placeholder', message: "Invalid placeholder at 'password'" }),
+		]);
+	});
+
 	it('treats an empty variable as set for ${VAR} and as missing for ${VAR:?}', () => {
 		const result = resolve(yaml, 'a: "${EMPTY}"\nb: "${EMPTY:?needed}"\n');
 		expect(result.value).toEqual({ a: '', b: '${EMPTY:?needed}' });
@@ -290,7 +297,7 @@ describe.each(typedCases)('whole-value placeholder types in %s', (format, base, 
 				code: 'placeholder-type',
 				line: 1,
 				column: base.indexOf('${') + 1,
-				message: `Expected number at 'port', but environment variable 'PORT' is "abc"`,
+				message: `Expected number at 'port' from environment variable 'PORT'`,
 			}),
 		]);
 		expect(problemText(base, result.problems[0])).toBe('${PORT:-3000}');
@@ -303,7 +310,7 @@ describe.each(typedCases)('whole-value placeholder types in %s', (format, base, 
 				code: 'placeholder-type',
 				line: 1,
 				column: override.indexOf('${') + 1,
-				message: `Expected number at 'port', but environment variable 'PORT' is "abc"`,
+				message: `Expected number at 'port' from environment variable 'PORT'`,
 			}),
 		]);
 		expect(problemText(override, result.problems[0])).toBe('${PORT}');
@@ -315,8 +322,8 @@ describe('whole-value placeholder type edge cases', () => {
 		const text = 'a: ${A:-false}\nb: ${B:-null}\n';
 		expect(resolveTyped(yaml, text, { A: 'true', B: '~' }).value).toEqual({ a: true, b: null });
 		expect(resolveTyped(yaml, text, { A: 'yes', B: 'x' }).problems.map((problem) => problem.message)).toEqual([
-			`Expected boolean at 'a', but environment variable 'A' is "yes"`,
-			`Expected null at 'b', but environment variable 'B' is "x"`,
+			`Expected boolean at 'a' from environment variable 'A'`,
+			`Expected null at 'b' from environment variable 'B'`,
 		]);
 	});
 
@@ -330,7 +337,7 @@ describe('whole-value placeholder type edge cases', () => {
 		expect(resolveTyped(yaml, 'port: ${PORT:-abc}\n', {}, () => 3_000).problems).toEqual([
 			expect.objectContaining({
 				code: 'placeholder-type',
-				message: `Expected number at 'port', but the default of 'PORT' is "abc"`,
+				message: `Expected number at 'port' from the default of 'PORT'`,
 			}),
 		]);
 	});

@@ -9,17 +9,40 @@ import { withTyfigo } from 'tyfigo/next';
 export default withTyfigo({});
 ```
 
-`withTyfigo(nextConfig, options?)` adds:
+`withTyfigo(nextConfig, options?)` adds loader rules for webpack and Turbopack:
 
-- **Loader rules** for webpack and Turbopack. Client components and Edge code get the [browser build](/docs/browser-builds):
-  base and environment files inlined, placeholders fail the build. Node.js server code gets the base, local and every environment's files
-  inlined, and picks them by `NODE_ENV` when the server starts ([Server bundles](/docs/browser-builds#server-bundles)), with
-  `.env` files and environment variables read then too.
-- **A type check that can read config imports.** `next build` type-checks without `--runExternalCode`, so `withTyfigo` turns
-  that check off (`typescript.ignoreBuildErrors`) and runs `tsc --noEmit --runExternalCode` after the production compile.
-  Pass `{ typeCheck: false }` to skip it, for example when CI runs tsc separately.
+- Client components and Edge code get the [browser build](/docs/browser-builds): base and environment files inlined, and
+  placeholders fail the build.
+- Node.js server code gets the packaged layers of every environment inlined, and picks them by `APP_ENV`, then `NODE_ENV`, when
+  the server starts ([Server bundles](/docs/browser-builds#server-bundles)), with `.env` files, `TYFIGO_CONFIG_DIR` and
+  environment variables read then too.
 
-Options: `environment` (defaults to `NODE_ENV`; setting it fixes the server's environment), `runtime` and `typeCheck`.
+Options: `environment` (setting it fixes the server's environment), `dir`, `envFiles`, `runtime`, `projectDir` and `typeCheck` (see
+[Type checking](#type-checking)). There is no `target`, because Next.js picks it per layer, and no `local`, because server
+bundles and browser builds never read local layers.
+
+When the Next app is in a monorepo and the build runs from the repository root, set `projectDir` to the app directory so
+mapper discovery reads the right tsconfig:
+
+```ts title="next.config.mts"
+import { withTyfigo } from 'tyfigo/next';
+
+export default withTyfigo({}, { projectDir: import.meta.dirname });
+```
+
+Without `projectDir`, `withTyfigo` looks for content mappers in the current directory. If the directory Next builds has a
+tsconfig with content mappers that `withTyfigo` didn't see there, Next's own check would fail with TS18068. With the App
+Router, which checks types after the compile, the build fails before that check with a message that names `projectDir` (the
+Pages Router checks types first, so it shows TS18068):
+
+```txt
+Error: /repo/apps/web/tsconfig.json registers content mappers, but withTyfigo looked for them in /repo, so Next's own type check is still on and fails on them. Pass the Next project's directory as projectDir, for example withTyfigo(config, { projectDir: import.meta.dirname }).
+```
+
+A `projectDir` whose tsconfig has no content mappers leaves Next's type check settings alone.
+
+With `typeCheck: true` and no `projectDir`, the check after the compile uses the tsconfig of the directory Next builds when
+the current directory has none. When neither has one, the build fails with a message that names `projectDir`.
 
 ## Server and client config
 
@@ -70,12 +93,58 @@ export function Banner() {
 
 ## Type checking
 
-`next typegen` writes the route types tsc needs, so run it before tsc:
+`next build` runs its own type check, without `--runExternalCode`. If `tsconfig.json` registers a content mapper, that check
+fails:
+
+```txt
+tsconfig.json(20,2): error TS18068: Content mappers require the '--runExternalCode' command line flag to be enabled.
+```
+
+So when the tsconfig (`typescript.tsconfigPath`, or `tsconfig.json`, in `projectDir`, which defaults to the directory `next`
+runs in) registers content mappers, directly or through `extends`, `withTyfigo` turns Next's check off (`typescript.ignoreBuildErrors`) and runs
+`tsc --noEmit --runExternalCode` on that tsconfig after the production compile. The build fails when tsc reports errors. The
+[next example](https://github.com/imranbarbhuiya/tyfigo/tree/main/examples/next) uses this.
+
+| `typeCheck`         | tsconfig with `contentMappers`                | tsconfig without           |
+| ------------------- | --------------------------------------------- | -------------------------- |
+| unset (the default) | Next's check off, tsc runs after the compile  | Next's check runs          |
+| `true`              | Next's check off, tsc runs after the compile  | Next's check off, tsc runs |
+| `false`             | Next's check off, nothing runs: run tsc in CI | Next's check runs          |
+
+### Keep the mapper in a separate tsconfig
+
+Keep `contentMappers` out of `tsconfig.json`, so Next's own check runs as usual. Put the mapper in a second tsconfig and run
+it as its own CI step:
+
+```jsonc title="tsconfig.config.json"
+{
+	"extends": "./tsconfig.json",
+	"contentMappers": [
+		{ "package": "tyfigo", "options": { "contracts": { "config/app.config.yaml": "config/app.ts" } } },
+	],
+	"include": ["config"],
+}
+```
 
 ```json title="package.json"
 {
 	"scripts": {
-		"build": "next build",
+		"typecheck:config": "tsc -p tsconfig.config.json --noEmit --runExternalCode"
+	}
+}
+```
+
+`bun check --no-script -p tsconfig.config.json --runExternalCode` works too. `tyfigo check` reads contracts from
+`tsconfig.json` only, so pass it the contract path (`tyfigo check config/app.ts`). This setup fits apps whose Next.js code doesn't import
+config files directly: Next's check, without the mapper, can't resolve those imports.
+
+### Route types
+
+`next typegen` writes the route types tsc needs, so run it before a standalone tsc:
+
+```json title="package.json"
+{
+	"scripts": {
 		"typecheck": "next typegen && tsc --noEmit --runExternalCode"
 	}
 }

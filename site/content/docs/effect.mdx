@@ -4,8 +4,15 @@ description: Load and validate config as Effects, provide it as a service, or in
 icon: Atom
 ---
 
-`tyfigo/effect` is the [Effect](https://effect.website) v4 API. It decodes Effect Schemas with Effect itself, so schemas that
-need services or decode asynchronously work, and it fails with a typed error instead of throwing.
+`tyfigo/effect` is an [Effect](https://effect.website) v4 adapter. It decodes Effect Schemas with Effect itself, so schemas
+that need services or decode asynchronously work, and it fails with a typed error instead of throwing.
+
+`effect` is an optional peer dependency. tyfigo's core, the runtime and the CLI don't use it, so install it only for
+`tyfigo/effect` or for Effect Schemas in a contract:
+
+```bash
+npm i effect
+```
 
 ```ts
 import {
@@ -31,8 +38,9 @@ loadConfig(config, schema); // Effect<Output, ConfigError, Services>
 loadEnv(schema, options); //   Effect<Output, ConfigError, Services>
 ```
 
-`ConfigError` is the `ConfigValidationError` class (tag `'ConfigValidationError'`), so you can recover with
-`Effect.catchTag('ConfigValidationError', …)`. Standard Schemas work too, including async ones.
+`ConfigError` is a tagged error with the tag `'ConfigValidationError'` and the same `subject`, `issues` and `message` as
+tyfigo's [`ConfigValidationError`](/docs/schemas#configvalidationerror); `tyfigo/effect` also exports it under that name.
+Recover with `Effect.catchTag('ConfigValidationError', …)`. Standard Schemas work too, including async ones.
 
 ## ConfigService
 
@@ -110,5 +118,17 @@ Effect's own `Config` can read from a config file. Nested keys are path segments
 The installed provider wins over the one already there (by default, the environment variables) and falls back to it for paths
 the config doesn't have. Pass `{ asPrimary: false }` to make the config fill in only what the current provider lacks.
 
-`configProviderFromFile` takes the same `environment` and `env` options as `loadEnv`, and fails with a `ConfigError` that lists
-every problem in the files.
+`configProviderFromFile` takes the options of a config import (`environment`, `env`, `envFiles`, `local`, `dir`, `overrides`),
+and fails with a `ConfigError` that lists every problem in the files.
+
+## Contracts
+
+A [contract](/docs/contracts) works in Effect code through its promise API:
+
+```ts
+import { Effect } from 'effect';
+
+import contract from '../config/app.ts';
+
+const config = Effect.tryPromise(() => contract.load());
+```

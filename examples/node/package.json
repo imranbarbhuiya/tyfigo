@@ -3,7 +3,7 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"start": "node --import tyfigo/register src/main.ts",
+		"start": "node src/main.ts",
 		"typecheck": "tsc --noEmit --runExternalCode",
 		"check": "node check.ts"
 	},
@@ -13,6 +13,6 @@
 	},
 	"devDependencies": {
 		"@types/node": "^26.6.6",
-		"typescript": "7.1.0-beta"
+		"typescript": "^7.1.2"
 	}
 }

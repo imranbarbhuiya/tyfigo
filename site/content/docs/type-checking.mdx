@@ -1,15 +1,160 @@
 ---
 title: Type checking
-description: What tsc checks in your config files and your code, and where it reports it.
+description: The optional TypeScript 7.1 content mapper checks every config layer against its contract inside tsc and the editor.
 icon: ShieldCheck
 ---
 
-`tsc --noEmit --runExternalCode` runs tyfigo's content mapper for every config file in the program. The mapper only reads the
-files: no code from your project runs inside tsc, and values that depend on the environment are checked when the app starts.
+tyfigo's content mapper is the upgrade from [`tyfigo check`](/docs/cli): TypeScript 7.1 runs it for every config file in the
+program, so a wrong key or value in any layer is a type error at its line in the config file, in `tsc` and in the editor. The
+mapper only reads the files. Values that depend on the environment are checked by `tyfigo check --dotenv` and when the app
+starts.
 
-## How a config file is typed
+## Setup
 
-The base file declares the type. Values are widened, everything is `readonly`, and arrays become `readonly T[]`:
+```bash
+npm i -D typescript@^7.1.2
+```
+
+```jsonc title="tsconfig.json"
+{
+	"compilerOptions": {
+		"module": "nodenext",
+		"strict": true,
+		"noEmit": true,
+		"allowImportingTsExtensions": true,
+		"skipLibCheck": true,
+		"types": ["node"],
+	},
+	"contentMappers": [
+		{ "package": "tyfigo", "options": { "contracts": { "config/app.config.yaml": "config/app.ts" } } },
+	],
+	"include": ["src", "config"],
+}
+```
+
+- `{ "package": "tyfigo" }` claims the eight `.config.*` suffixes (`.config.yaml`, `.config.yml`, `.config.toml`,
+  `.config.jsonc`, `.config.json5`, `.config.ini`, `.config.properties`, `.config.xml`). List `extensions` only to change that,
+  for example for a [`.config` folder](/docs/config-files#type-checking-a-config-directory).
+- Including `config` makes tsc check environment and local files even when no code imports them.
+- TypeScript 7 defaults `types` to `[]`, so list `node` (or `bun`) yourself. `skipLibCheck` keeps tsc from checking the
+  bundler types that tyfigo's plugin declarations reference.
+
+Content mappers run only with `--runExternalCode`:
+
+```json title="package.json"
+{
+	"scripts": {
+		"typecheck": "tsc --noEmit --runExternalCode"
+	}
+}
+```
+
+Without the flag, tsc can't resolve config imports:
+
+```txt
+tsconfig.json(10,2): error TS18068: Content mappers require the '--runExternalCode' command line flag to be enabled.
+```
+
+### With Bun
+
+Bun 1.5's `bun check` runs content mappers too, and reports the same errors as tsc:
+
+```bash
+bun check --no-script --runExternalCode
+```
+
+`--no-script` matters when your `package.json` has a `check` script, which `bun check` would run instead.
+
+## Contracts
+
+`options.contracts` maps each base config file to its [contract](/docs/contracts). Both paths are relative to the tsconfig.
+`tyfigo check` reads the same entry when you pass it no contract paths.
+
+```jsonc
+"options": { "contracts": { "config/app.config.yaml": "config/app.ts" } }
+```
+
+For a file whose base has a contract, the mapper imports the contract's types (no contract code runs inside tsc) and:
+
+- checks **every layer**, the base included, against the schema's input type, as a deep partial: unknown keys and wrong types
+  are errors at their line;
+- types a whole-value placeholder `${PORT}` as the output of `PORT`'s schema in `env`, and checks it against the input type at
+  its path;
+- types a declared variable's placeholder with a default as the decoded output without `undefined` or `null`, and checks that
+  type at its path. Whether the default text decodes is checked by [`tyfigo check`](/docs/cli#structural-mode), not tsc;
+- checks every placeholder name against the contract's `env`;
+- types the default export of the config file as the schema's input, deep-readonly.
+
+With this contract:
+
+```ts title="config/app.ts"
+export default defineConfig({
+	file: new URL('./app.config.yaml', import.meta.url),
+	env: { PORT: z.coerce.number().int().positive(), DATABASE_URL: z.url() },
+	schema: z.object({
+		name: z.string(),
+		server: z.object({ host: z.string(), port: z.number().int().positive() }),
+		database: z.object({ url: z.string(), pool: z.object({ min: z.number().int(), max: z.number().int() }) }),
+		features: z.array(z.string()),
+	}),
+});
+```
+
+each mistake in this environment file is reported where it is:
+
+```yaml title="config/app.production.config.yaml"
+server:
+  host: 0.0.0.0
+  hostname: x
+  port: ${PORT}
+database:
+  url: ${DATABSE_URL}
+  pool:
+    max: twenty
+```
+
+```txt
+config/app.production.config.yaml(6,8): error TS1360: Type '"DATABSE_URL"' does not satisfy the expected type 'ContractEnvName<TyfigoContract<ZodObject<…>, …>>'.
+config/app.production.config.yaml(3,3): error TS2353: Object literal may only specify known properties, and 'hostname' does not exist in type '{ readonly host?: string | undefined; readonly port?: number | undefined; }'.
+config/app.production.config.yaml(8,5): error TS2322: Type 'string' is not assignable to type 'number'.
+```
+
+`port: ${PORT}` is fine: `PORT` decodes to a number. Load the config through the contract (`contract.load()`) to get the
+validated output; a direct import of the file is typed as the schema's input.
+
+When a contract maps a dotted base name such as `my.app.config.yaml`, its default export is intentionally unusable as a value.
+Use `contract.load()` to read it. tsc reports a use of it as an error on `unique symbol`, which means "import through
+`contract.load()`":
+
+```txt
+index.ts(2,36): error TS2339: Property 'port' does not exist on type 'unique symbol'.
+```
+
+Environment layers import the base's named `TyfigoBase` type internally, so including the base
+or importing a layer still works.
+
+A whole-value placeholder of a variable the contract doesn't declare is typed by its default, as without a contract:
+`port: ${PORT:-3000}` is a number, and `${PORT}` with no default is a string.
+
+### Contracts without a schema
+
+A contract without a schema keeps the [typing of a file without a contract](#without-a-contract): the base file is typed by its
+values, and every other layer is checked against the base file with the strict rules. The contract adds its checks of
+placeholder names, and a whole-value placeholder of a variable declared in `env` has the type of the variable's output.
+
+### A base file that only exists where the app runs
+
+A contract with a schema types every layer without the base file, so `app.production.config.yaml` is checked even when
+`app.config.yaml` only exists in the [mounted directory](/docs/deploy). Without a schema, a layer needs its base file:
+
+```txt
+config/app.production.config.yaml(1,1): error TS1360: Type '"tyfigo1003: Cannot read app.config.yaml, the base file that app.production.config.yaml layers on. A contract without a schema types its layers by the base file."' does not satisfy the expected type 'never'.
+```
+
+## Without a contract
+
+A config file without a contract is typed from its base file. Values are widened, everything is `readonly`, and arrays become
+`readonly T[]`:
 
 ```yaml title="config/app.config.yaml"
 server:
@@ -44,14 +189,8 @@ import config from '../config/app.config.yaml';
 | `${VAR}`, `${VAR:?message}`    | `string`                        |
 
 Types are widened on purpose: an environment file can change `localhost` to `0.0.0.0`, so the type is `string`, not
-`'localhost'`. Use a [schema](/docs/schemas) when you want enums or literal types.
-
-Environment and local files don't add keys to the type. Importing `app.production.config.yaml` gives you the type of
-`app.config.yaml`.
-
-## What tsc reports
-
-Each of these lines is real tsc output for the base file above and this environment file:
+`'localhost'`. Environment and local files are checked against the base, with the same
+[strict rules](/docs/config-files#strict-without-a-schema) as the runtime, and importing one gives you the base file's type.
 
 ```yaml title="config/app.production.config.yaml"
 server:
@@ -69,9 +208,6 @@ config/app.production.config.yaml(6,5): error TS2322: Type 'string' is not assig
 config/app.production.config.yaml(7,20): error TS2322: Type 'number' is not assignable to type 'string'.
 ```
 
-An unknown key, a value of the wrong type and a wrong array item are each reported at their line and column in the YAML, and
-your editor underlines them there.
-
 Your code is checked against the inferred type:
 
 ```ts title="src/main.ts"
@@ -79,27 +215,25 @@ import config from '../config/app.config.yaml';
 
 const port: string = config.server.port;
 config.server.host = 'example.com';
-console.log(config.cache);
 ```
 
 ```txt
 src/main.ts(3,7): error TS2322: Type 'number' is not assignable to type 'string'.
 src/main.ts(4,15): error TS2540: Cannot assign to 'host' because it is a read-only property.
-src/main.ts(5,20): error TS2339: Property 'cache' does not exist on type '{ readonly server: { readonly host: string; readonly port: number; }; readonly database: { readonly url: string; readonly pool: { readonly max: number; }; }; readonly features: readonly string[]; }'.
 ```
 
-Syntax errors, duplicate keys and malformed placeholders come from tyfigo itself, with a `tyfigo` code:
+The base-file typing has limits that a contract with a schema removes:
 
-```txt
-config/app.production.config.yaml(4,1): error tyfigo1001: Flow map in block collection must be sufficiently indented and end with a }
-```
+- **Strict keys.** An environment file can't add a section the base file doesn't have. With a schema, the merge is lenient and
+  the schema can make the section optional.
+- **Widened values.** `logLevel: info` is `string`, not `'info' | 'debug'`. A schema with `z.enum([...])` types it.
+- **Placeholders without a default are strings.** `${WORKERS}` is `string`. Declare `WORKERS: z.coerce.number()` in `env`
+  and it is a number.
 
-<Callout type="warn">
-	A tyfigo error such as a syntax error stops tsc from reporting the project's other type errors until it is fixed.
-	That's how tsc treats syntax errors in any file.
-</Callout>
+### loadConfig with a direct import
 
-With [`loadConfig`](/docs/schemas), a config that can't match the schema's input type is reported at the call:
+[`loadConfig(config, schema)`](/docs/schemas#loadconfig) validates a direct import. A config that can't match the schema's
+input type is reported at the call, not on the YAML line:
 
 ```ts title="src/main.ts"
 import { loadConfig } from 'tyfigo';
@@ -112,113 +246,42 @@ export const settings = loadConfig(config, Config);
 ```
 
 ```txt
-src/main.ts(7,36): error TS2345: Argument of type '{ readonly server: { readonly host: string; readonly port: number; }; readonly database: { readonly url: string; readonly pool: { readonly max: number; }; }; readonly features: readonly string[]; }' is not assignable to parameter of type '{ readonly server: { readonly port: string; }; }'.
+src/main.ts(7,36): error TS2345: Argument of type '{ readonly server: { readonly host: string; readonly port: number; }; …; }' is not assignable to parameter of type '{ readonly server: { readonly port: string; }; }'.
   The types of 'server.port' are incompatible between these types.
     Type 'number' is not assignable to type 'string'.
 ```
 
-## What tsc checks without a schema
+A contract reports it at the line in the config file instead.
 
-A plain import is typed from the base file alone, strictly and widened. That has four limits. Each one has the same fix:
-pass the import through [`loadConfig`](/docs/schemas#loadconfig) with a schema, and use what it returns.
+## Problems in the file
 
-### Strict keys: no optional sections
+- A file tyfigo can't parse at all is a syntax error with a `tyfigo` code. TypeScript stops reporting the project's other
+  type errors until you fix it:
 
-An environment file can only override keys the base file has, so it can't add a section:
+  ```txt
+  config/app.production.config.yaml(4,1): error tyfigo1001: Flow map in block collection must be sufficiently indented and end with a }
+  ```
 
-```yaml title="config/app.config.yaml"
-name: app
-```
+- Duplicate keys, unsafe keys, malformed placeholders and the other problems tyfigo can recover from are ordinary type errors
+  at the affected line, with tyfigo's code and message in the text. The project's other errors are still reported:
 
-```yaml title="config/app.production.config.yaml"
-sentry:
-  dsn: https://key@o1.ingest.sentry.io/1
-```
+  ```txt
+  config/app.config.yaml(11,1): error TS1360: Type '"tyfigo1002: Map keys must be unique"' does not satisfy the expected type 'never'.
+  src/extra.ts(1,7): error TS2322: Type 'string' is not assignable to type 'number'.
+  ```
 
-```txt
-config/app.production.config.yaml(1,1): error TS2353: Object literal may only specify known properties, and 'sentry' does not exist in type '{ readonly name?: string | undefined; }'.
-```
-
-Declare the section in the base file with its off value, and let a schema describe both shapes:
-
-```yaml title="config/app.config.yaml"
-name: app
-sentry:
-  enabled: false
-  dsn: ''
-```
-
-```yaml title="config/app.production.config.yaml"
-sentry:
-  enabled: true
-  dsn: https://key@o1.ingest.sentry.io/1
-```
-
-```ts
-const Config = z.object({
-	sentry: z.discriminatedUnion('enabled', [
-		z.object({ enabled: z.literal(false) }),
-		z.object({ enabled: z.literal(true), dsn: z.url() }),
-	]),
-});
-```
-
-### Widened values: no literal types
-
-`logLevel: info` is `string`, not `'info' | 'debug'`, because another environment file can set any string:
-
-```ts
-const level: 'debug' | 'info' = config.logLevel;
-// error TS2322: Type 'string' is not assignable to type '"debug" | "info"'.
-```
-
-A schema narrows it. `loadConfig` accepts a widened `string` where the schema expects a literal, and checks the value when it
-runs:
-
-```ts
-const Config = z.object({ logLevel: z.enum(['debug', 'info', 'warn', 'error']) });
-const settings = loadConfig(config, Config);
-// settings.logLevel: 'debug' | 'info' | 'warn' | 'error'
-```
-
-### A placeholder without a default is a string
-
-`${WORKERS}` has nothing to take a type from, so it is `string`, and it stays a string when the app runs:
-
-```ts
-const workers: number = config.workers;
-// error TS2322: Type 'string' is not assignable to type 'number'.
-```
-
-Give it a default (`${WORKERS:-4}` is a `number`), or coerce it with a schema when it has to be set:
-
-```ts
-const Config = z.object({ workers: z.coerce.number().int().positive() });
-```
-
-### Schema mismatches are reported at the call
-
-With `loadConfig`, a file whose type can't match the schema is a type error at the `loadConfig(...)` call in your code
-([above](#what-tsc-reports)), not on the YAML line. When it runs, a value the schema rejects is reported at its line in the
-file that set it:
-
-```txt
-Invalid config /srv/app/config/app.config.yaml:
-  /srv/app/config/app.staging.config.yaml:1:11 - logLevel: Invalid option: expected one of "debug"|"info"|"warn"|"error"
-  /srv/app/config/app.config.yaml:3:10 - workers: Too small: expected number to be >0
-```
-
-Keep one `loadConfig` call per config file next to its schema, and import the result instead of the file, so every check
-happens in one place.
+See [Errors](/docs/errors) for every code.
 
 ## What tsc doesn't check
 
-- Whether environment variables are set, and their values. Those are read when the app starts.
-- Refinements such as ranges, URL formats or string patterns. Add a [schema](/docs/schemas).
-- Local files that are not in the program. Put your config folder in `include` so every layer is checked.
+- Whether environment variables are set, and their values. Use `tyfigo check --dotenv` or `--process-env`, and the check when
+  the app starts.
+- Refinements such as ranges, URL formats or string patterns. The schema checks them in `tyfigo check` and `load()`.
+- Files that are not in the program. Put your config folder in `include` so every layer is checked.
+- Mounted files from `TYFIGO_CONFIG_DIR`, which only exist where the app runs.
 
 ## Next.js
 
-`next build` runs its own type check, and there's no way to pass `--runExternalCode` to it, so it can't type config imports.
-`withTyfigo` turns Next's check off (`typescript.ignoreBuildErrors`) and runs `tsc --noEmit --runExternalCode` itself after
-the compile. Pass `{ typeCheck: false }` when CI runs tsc separately. See [Next.js](/docs/bundlers/next).
+`next build` runs its own type check without `--runExternalCode`, which fails with `TS18068` when `tsconfig.json` registers a
+content mapper. `withTyfigo` sees the mapper and runs `tsc --runExternalCode` instead. See
+[Next.js](/docs/bundlers/next#type-checking).
