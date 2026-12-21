@@ -15,6 +15,6 @@
 		"@rspack/cli": "^2.2.9",
 		"@rspack/core": "^2.2.9",
 		"@types/node": "^26.6.6",
-		"typescript": "7.1.0-beta"
+		"typescript": "^7.1.2"
 	}
 }
