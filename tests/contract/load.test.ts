@@ -255,7 +255,7 @@ describe('schemas', () => {
 		});
 		const error = errorOf(() => contract.loadSync({ env: { HOST: secret }, envFiles: false }));
 		expect(error).toBeInstanceOf(ConfigValidationError);
-		expect(error.message).toContain('server.url: bad url http://[redacted]:8080');
+		expect(error.message).toContain('server.url: bad url [redacted]');
 		expect(error.message).not.toContain(secret);
 	});
 
@@ -274,6 +274,29 @@ describe('schemas', () => {
 			'Invalid input: expected number, received string',
 			'name [redacted] is taken',
 		]);
+	});
+
+	it('redacts short values embedded in composite placeholders', async () => {
+		const root = await makeProject({
+			'config/app.config.yaml': 'token: ${PREFIX}${SECRET}\ndsn: user_${PASS}\n',
+		});
+		const contract = defineConfig({
+			file: join(root, 'config/app.config.yaml'),
+			schema: z.object({
+				token: z.string().refine(() => false, { error: (issue) => `token ${String(issue.input)}` }),
+				dsn: z.string().refine(() => false, { error: (issue) => `dsn ${String(issue.input)}` }),
+			}),
+		});
+		const error = errorOf(() =>
+			contract.loadSync({
+				env: { PREFIX: 'tok', SECRET: 'Zx9q2', PASS: 'hunt3r' },
+				envFiles: false,
+			}),
+		);
+		expect(error.message).not.toContain('tokZx9q2');
+		expect(error.message).not.toContain('user_hunt3r');
+		expect(error.message).toContain('token [redacted]');
+		expect(error.message).toContain('dsn [redacted]');
 	});
 
 	it('passes built-in and class instances in overrides through as single values', async () => {

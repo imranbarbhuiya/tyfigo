@@ -221,6 +221,7 @@ export const resolvePlaceholders = (input: PlaceholderInput): PlaceholderResult 
 		const reported = problems.length;
 		const unresolved: string[] = [];
 		const occurrences = new Map<string, number>();
+		const substitutedValues: string[] = [];
 		const resolved = text.replaceAll(
 			placeholderPattern,
 			(raw, name: string | undefined, operator: string | undefined, argument: string | undefined) => {
@@ -252,7 +253,10 @@ export const resolvePlaceholders = (input: PlaceholderInput): PlaceholderResult 
 
 				const variable = Object.hasOwn(input.variables, name) ? input.variables[name] : undefined;
 				const isEmpty = variable === undefined || variable === '';
-				if (operator === ':-' && isEmpty) return argument ?? '';
+				if (operator === ':-' && isEmpty) {
+					substitutedValues.push(argument ?? '');
+					return argument ?? '';
+				}
 				if (input.onUnresolved && (operator === ':?' ? isEmpty : variable === undefined)) {
 					unresolved.push(name);
 					return raw;
@@ -274,9 +278,13 @@ export const resolvePlaceholders = (input: PlaceholderInput): PlaceholderResult 
 				}
 
 				input.onSubstitute?.(variable);
+				substitutedValues.push(variable);
 				return variable;
 			},
 		);
+		// Keep the complete resolved value in the redaction set as well as each substituted component. This prevents a
+		// short secret from leaking when it is adjacent to literal text or another placeholder.
+		if (substitutedValues.length > 0) input.onSubstitute?.(resolved);
 		if (unresolved.length > 0) {
 			input.onUnresolved?.(path);
 			return resolved;

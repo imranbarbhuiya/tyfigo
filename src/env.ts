@@ -10,15 +10,27 @@ import type { LoadEnvOptions, ValidateOptions } from './schema.ts';
 import type { StandardSchemaV1 } from '@standard-schema/spec';
 
 /**
- * Redacts the values of the variables the issues are about, named by the first key of each issue's path. An issue without a
- * path, or a thrown error, could be about any variable, so it redacts them all.
+ * Redacts long values everywhere. Short values are only redacted as whole tokens, and only when the issue path identifies
+ * their variable. A nested or root issue can mention any variable, so it uses every short value too.
  */
 const issueRedactor = (variables: EnvVariables) => (issues: readonly StandardSchemaV1.Issue[]) => {
-	const names = issues.map(({ path: [first] = [] }) => (typeof first === 'object' ? first.key : first));
-	if (names.length === 0 || names.includes(undefined)) return createRedactor(Object.values(variables));
-	return createRedactor(
-		names.map((name) => (Object.hasOwn(variables, String(name)) ? variables[String(name)] : undefined)),
+	const names = new Set<string>();
+	let allShort = issues.length === 0;
+	for (const issue of issues) {
+		const path = Array.from(issue.path ?? [], (segment) => (typeof segment === 'object' ? segment.key : segment));
+		if (
+			path.length === 0 ||
+			path.some((segment) => typeof segment !== 'string' || !Object.hasOwn(variables, segment))
+		) {
+			allShort = true;
+			continue;
+		}
+		for (const segment of path) if (typeof segment === 'string') names.add(segment);
+	}
+	const values = Object.entries(variables).flatMap(([name, value]) =>
+		allShort || names.has(name) ? [value] : value && value.length >= 8 ? [value] : [],
 	);
+	return createRedactor(values);
 };
 
 export const envInput = (options: LoadEnvOptions) => {

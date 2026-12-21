@@ -1,6 +1,7 @@
 import { chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import * as v from 'valibot';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import { z } from 'zod';
 
@@ -152,9 +153,8 @@ describe('validation redaction', () => {
 		const config = resolveConfigModule(file, { env: { USER: 'sentinel-user' } }) as { url: string };
 		const schema = z.object({ url: echo });
 		const error = validationError(() => loadConfig(config, schema));
-		const url = 'https://[redacted]:[redacted]@example.org';
 		expect(error.issues).toEqual([
-			{ path: ['url'], message: `invalid ${url} and ${url}`, location: `${file}:1:6` },
+			{ path: ['url'], message: 'invalid [redacted] and [redacted]', location: `${file}:1:6` },
 		]);
 		expect(error.message).not.toContain(secret);
 		expect(JSON.stringify(error)).not.toContain(secret);
@@ -172,6 +172,43 @@ describe('validation redaction', () => {
 		]);
 		expect(error.message).not.toContain(secret);
 		await expect(loadEnvAsync(schema, options)).rejects.toThrow(error.message);
+	});
+
+	it('redacts every value when an issue path is nested or absent', () => {
+		const longSecret = 'mysql://admin:s3cr3tpassw0rd@db/x';
+		const shortSecret = 's3cr3t';
+		const schema = z.object({ TOKEN: z.string(), OTHER: z.string() }).superRefine((value, context) => {
+			context.addIssue({
+				code: 'custom',
+				path: ['nested', 'TOKEN'],
+				message: `received ${value.TOKEN} and ${value.OTHER} and ${longSecret}`,
+			});
+		});
+		const error = validationError(() =>
+			loadEnv(schema, { env: { TOKEN: longSecret, OTHER: shortSecret }, envFiles: false }),
+		);
+		const message = error.issues[0]?.message ?? '';
+		expect(message).not.toContain(longSecret);
+		expect(message).not.toContain(shortSecret);
+		expect(message).toContain('[redacted]');
+	});
+
+	it('redacts transformed and forwarded issue messages', () => {
+		const secret = 'mysql://admin:s3cr3tpassw0rd@db/x';
+		const schema = v.pipe(
+			v.object({ TOKEN: v.string(), OTHER: v.string() }),
+			v.transform((value) => ({ db: { url: value.TOKEN }, other: value.OTHER })),
+			v.forward(
+				v.check(
+					() => false,
+					(issue) => `forwarded ${String(issue.input.db.url)} ${issue.input.other}`,
+				),
+				['db', 'url'],
+			),
+		);
+		const error = validationError(() => loadEnv(schema, { env: { TOKEN: secret, OTHER: 'x' }, envFiles: false }));
+		expect(error.message).not.toContain(secret);
+		expect(error.message).not.toContain('x');
 	});
 });
 
