@@ -158,8 +158,13 @@ SENTRY_DSN=
 ## tyfigo init
 
 ```bash
-tyfigo init [--format yaml|toml|jsonc] [--dir config]
+tyfigo init [--format yaml|toml|jsonc] [--dir config] [--schema zod|valibot|arktype|none]
 ```
 
 Writes `config/app.ts`, `config/app.config.<ext>` and `config/app.production.config.<ext>`, and prints the `tsconfig.json` entry
 for the optional content mapper. It refuses to overwrite any of the files (exit code 1).
+
+The contract gets a schema and an `env` entry for `PORT` written with the first of Zod, Valibot and ArkType that the project has
+installed, or with the library `--schema` names. Without one (or with `--schema none`), the contract has no schema: the
+layers are checked against the base file, and `load()` returns `unknown`. See
+[Contracts without a schema](/docs/contracts#without-a-schema).

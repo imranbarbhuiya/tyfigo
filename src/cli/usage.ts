@@ -16,6 +16,8 @@ Commands:
   init                          Create a contract and config files
     --format yaml|toml|jsonc    Config format (default: yaml)
     --dir <path>                Directory to create them in (default: config)
+    --schema zod|valibot|arktype|none
+                                Schema library (default: the first one installed)
 
 Without --dotenv or --process-env, check is structural: it reads no .env file and no
 environment, substitutes \${NAME:-default} defaults and leaves other values unchecked.

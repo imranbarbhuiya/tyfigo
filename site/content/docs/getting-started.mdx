@@ -24,10 +24,12 @@ npx tyfigo init
 created config/app.ts
 created config/app.config.yaml
 created config/app.production.config.yaml
+
+The contract validates with zod.
 ```
 
-`init` takes `--format yaml|toml|jsonc` and `--dir <path>` (default `config`), and refuses to overwrite existing files. Edit
-the files it wrote:
+`init` takes `--format yaml|toml|jsonc`, `--dir <path>` (default `config`) and `--schema zod|valibot|arktype|none` (default:
+the first of them that is installed), and refuses to overwrite existing files. Edit the files it wrote:
 
 ```yaml title="config/app.config.yaml"
 server:

@@ -5,14 +5,14 @@ import { checkContracts } from './check.ts';
 import { findContracts, importContract, UsageError } from './contracts.ts';
 import { envExample } from './env-example.ts';
 import { explainContract } from './explain.ts';
-import { init, initFormats } from './init.ts';
+import { init, initFormats, initSchemas } from './init.ts';
 import { usage } from './usage.ts';
 
 import { formatPath } from '../core/positions.ts';
 
 import type { CheckResult, Diagnostic } from './check.ts';
 import type { LoadedContract } from './contracts.ts';
-import type { InitFormat } from './init.ts';
+import type { InitFormat, InitSchema } from './init.ts';
 import type { ParseArgsOptionsConfig } from 'node:util';
 
 export interface Io {
@@ -142,14 +142,24 @@ const env = async (args: readonly string[], io: Io): Promise<number> => {
 };
 
 const initCommand = (args: readonly string[], io: Io): number => {
-	const { values, positionals } = parse(args, { format: { type: 'string' }, dir: { type: 'string' } });
+	const { values, positionals } = parse(args, {
+		format: { type: 'string' },
+		dir: { type: 'string' },
+		schema: { type: 'string' },
+	});
 	if (positionals.length > 0) throw new UsageError(`init takes no arguments, got ${positionals.join(' ')}`);
 	const format: InitFormat = oneOf(values.format, initFormats, 'yaml', '--format');
-	const { files, snippet } = init(io.cwd, values.dir ?? 'config', format);
+	const schema: InitSchema | undefined =
+		values.schema === undefined ? undefined : oneOf(values.schema, initSchemas, 'none', '--schema');
+	const result = init(io.cwd, values.dir ?? 'config', format, schema);
+	const { files, snippet } = result;
 	const contract = files[0] ?? '';
 	io.stdout(
 		[
 			...files.map((file) => `created ${file}`),
+			result.schema === 'none'
+				? `\nThe contract has no schema. Install zod, valibot or arktype and add one to validate and type the config.`
+				: `\nThe contract validates with ${result.schema}.`,
 			'',
 			`Check every environment with: tyfigo check ${contract}`,
 			`Load it with: import contract from './${contract}'; const config = await contract.load();`,

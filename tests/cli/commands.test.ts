@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
@@ -111,8 +111,9 @@ describe('tyfigo env example', () => {
 describe('tyfigo init', () => {
 	it.each(['yaml', 'toml', 'jsonc'])('creates a %s config that passes tyfigo check', async (format) => {
 		const root = await makeProject({ 'package.json': '{ "type": "module" }' });
-		const result = tyfigo(['init', '--format', format], root);
+		const result = tyfigo(['init', '--format', format, '--schema', 'none'], root);
 		expect(result.stdout).toContain(`created config/app.config.${format}\n`);
+		expect(result.stdout).toContain('The contract has no schema.');
 		expect(result.stdout).toContain(
 			`"contracts": {\n\t\t\t\t\t"config/app.config.${format}": "config/app.ts"\n\t\t\t\t}`,
 		);
@@ -124,6 +125,40 @@ describe('tyfigo init', () => {
 		expect(check.stdout).toBe(
 			'ok   config/app.ts (development)\nok   config/app.ts (test)\nok   config/app.ts (production)\n',
 		);
+	});
+
+	it.each(['zod', 'valibot', 'arktype'])('writes a %s schema that passes tyfigo check', async (schema) => {
+		const root = await makeProject({ 'package.json': '{ "type": "module" }' });
+		const result = tyfigo(['init', '--schema', schema], root);
+		expect(result.stdout).toContain(`The contract validates with ${schema}.`);
+		const contract = join(root, 'config/app.ts');
+		const source = await readFile(contract, 'utf8');
+		expect(source).toContain(`from '${schema}';`);
+		await writeFile(
+			contract,
+			source
+				.replace("'tyfigo'", `'${imports.tyfigo}'`)
+				.replace(`'${schema}'`, `'${import.meta.resolve(schema)}'`),
+		);
+		const check = tyfigo(['check', 'config/app.ts'], root);
+		expect(check.stdout).toBe(
+			'ok   config/app.ts (development)\nok   config/app.ts (test)\nok   config/app.ts (production)\n',
+		);
+		const invalid = tyfigo(['check', 'config/app.ts', '--process-env', '--env', 'production'], root, { PORT: '0' });
+		expect(invalid.stdout).toMatch(/^config\/app\.config\.yaml:4:9 \[invalid-variable\] /mu);
+	});
+
+	it('uses the schema library the project has installed', async () => {
+		const root = await makeProject({ 'package.json': '{ "type": "module" }' });
+		await mkdir(join(root, 'node_modules'));
+		await symlink(
+			join(import.meta.dirname, '../../node_modules/valibot'),
+			join(root, 'node_modules/valibot'),
+			'dir',
+		);
+		const result = tyfigo(['init'], root);
+		expect(result.stdout).toContain('The contract validates with valibot.');
+		expect(await readFile(join(root, 'config/app.ts'), 'utf8')).toContain("import * as v from 'valibot';");
 	});
 
 	it('writes into --dir and refuses to overwrite', async () => {

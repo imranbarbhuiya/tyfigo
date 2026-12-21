@@ -1,5 +1,5 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { join, relative, resolve, sep } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 
 import { isFile } from '../core/files.ts';
 
@@ -51,33 +51,99 @@ const templates: Readonly<Record<InitFormat, { readonly base: string; readonly p
 	},
 };
 
-const contractSource = (format: InitFormat) =>
-	[
+export const initSchemas = ['zod', 'valibot', 'arktype', 'none'] as const;
+
+export type InitSchema = (typeof initSchemas)[number];
+
+type SchemaLibrary = Exclude<InitSchema, 'none'>;
+
+const schemaSources: Readonly<Record<SchemaLibrary, { readonly imports: string; readonly body: readonly string[] }>> = {
+	zod: {
+		imports: "import { z } from 'zod';",
+		body: [
+			'\tenv: { PORT: z.coerce.number().int().positive() },',
+			'\tschema: z.object({',
+			'\t\tname: z.string(),',
+			'\t\tserver: z.object({ host: z.string(), port: z.number().int().positive() }),',
+			"\t\tlog: z.object({ level: z.enum(['debug', 'info', 'warn', 'error']) }),",
+			'\t}),',
+		],
+	},
+	valibot: {
+		imports: "import * as v from 'valibot';",
+		body: [
+			'\tenv: { PORT: v.pipe(v.string(), v.toNumber(), v.integer(), v.minValue(1)) },',
+			'\tschema: v.object({',
+			'\t\tname: v.string(),',
+			'\t\tserver: v.object({ host: v.string(), port: v.pipe(v.number(), v.integer(), v.minValue(1)) }),',
+			"\t\tlog: v.object({ level: v.picklist(['debug', 'info', 'warn', 'error']) }),",
+			'\t}),',
+		],
+	},
+	arktype: {
+		imports: "import { type } from 'arktype';",
+		body: [
+			"\tenv: { PORT: type('string.integer.parse').to('number.integer > 0') },",
+			'\tschema: type({',
+			"\t\tname: 'string',",
+			"\t\tserver: { host: 'string', port: 'number.integer > 0' },",
+			"\t\tlog: { level: \"'debug' | 'info' | 'warn' | 'error'\" },",
+			'\t}),',
+		],
+	},
+};
+
+const contractSource = (format: InitFormat, schema: InitSchema) => {
+	const library = schema === 'none' ? undefined : schemaSources[schema];
+	return [
 		"import { defineConfig } from 'tyfigo';",
+		...(library
+			? [library.imports]
+			: [
+					'',
+					`// Without a schema, layers can only override the keys of app.config.${format}, with values of the same kind, and load()`,
+					'// returns unknown. Add `schema` to validate the merged config and type it, and `env` to declare and decode',
+					'// environment variables, with any Standard Schema library (Zod, Valibot, ArkType) or Effect Schema.',
+				]),
 		'',
-		'// Add `schema` to validate the merged config, and `env` to declare and decode environment variables,',
-		'// with any Standard Schema library (Zod, Valibot, ArkType) or Effect Schema.',
 		'export default defineConfig({',
 		`\tfile: new URL('./app.config.${format}', import.meta.url),`,
 		"\tenvironments: ['development', 'test', 'production'],",
+		...(library?.body ?? []),
 		'});',
 		'',
 	].join('\n');
+};
+
+/**
+ * The first schema library installed where `cwd` resolves packages, or `none`.
+ */
+export const detectSchema = (cwd: string): InitSchema => {
+	for (let directory = resolve(cwd); ; directory = dirname(directory)) {
+		const library = (['zod', 'valibot', 'arktype'] as const).find((name) =>
+			isFile(join(directory, 'node_modules', name, 'package.json')),
+		);
+		if (library) return library;
+		if (dirname(directory) === directory) return 'none';
+	}
+};
 
 const toPosix = (path: string) => path.split(sep).join('/');
 
 export interface InitResult {
 	readonly files: readonly string[];
 	readonly snippet: string;
+	readonly schema: InitSchema;
 }
 
 /**
- * Writes a contract and its base and production files. Writes nothing when any of them exists.
+ * Writes a contract and its base and production files. Writes nothing when any of them exists. The contract validates with
+ * `schema`, which defaults to the first of Zod, Valibot and ArkType that is installed.
  */
-export const init = (cwd: string, dir: string, format: InitFormat): InitResult => {
+export const init = (cwd: string, dir: string, format: InitFormat, schema = detectSchema(cwd)): InitResult => {
 	const directory = resolve(cwd, dir);
 	const files = {
-		[join(directory, 'app.ts')]: contractSource(format),
+		[join(directory, 'app.ts')]: contractSource(format, schema),
 		[join(directory, `app.config.${format}`)]: templates[format].base,
 		[join(directory, `app.production.config.${format}`)]: templates[format].production,
 	};
@@ -94,5 +160,5 @@ export const init = (cwd: string, dir: string, format: InitFormat): InitResult =
 		null,
 		'\t',
 	);
-	return { files: Object.keys(files).map((file) => relative(cwd, file)), snippet };
+	return { files: Object.keys(files).map((file) => relative(cwd, file)), snippet, schema };
 };
