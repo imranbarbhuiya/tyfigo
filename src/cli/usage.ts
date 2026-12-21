@@ -1,0 +1,27 @@
+export const usage = `Usage: tyfigo <command> [options]
+
+Commands:
+  check [contract...]           Check every environment of each contract
+    --env <name>                Check only this environment (repeatable)
+    --env-file <path>           Resolve variables from this file (repeatable)
+    --process-env               Resolve variables from the process environment
+    --format text|json          Output format (default: text)
+
+  explain <path> [contract...]  Show which file sets a value, and what it overrides
+    --env <name>                The environment (default: APP_ENV, then NODE_ENV)
+    --show-values               Print the value; environment values stay [redacted]
+
+  env example [contract...]     Print a NAME= line for every declared environment variable
+
+  init                          Create a contract and config files
+    --format yaml|toml|jsonc    Config format (default: yaml)
+    --dir <path>                Directory to create them in (default: config)
+
+Without --env-file or --process-env, check is structural: it reads no .env file and no
+environment, substitutes \${NAME:-default} defaults and leaves other values unchecked.
+
+Without contract paths, contracts come from contentMappers[].options.contracts in
+./tsconfig.json.
+
+Exit codes: 0 no problems, 1 problems found, 2 usage error.
+`;

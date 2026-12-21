@@ -1,0 +1,222 @@
+import { describe, expect, it } from 'vitest';
+
+import { imports, tyfigo } from './helpers.ts';
+
+import { main } from '../../src/cli/main.ts';
+import { makeProject } from '../helpers.ts';
+
+const secret = 'sentinel-secret-7f3a9c';
+
+const contract = `import { defineConfig } from '${imports.tyfigo}';
+import { z } from '${imports.zod}';
+
+// Rejects anything but 'good', and repeats the value in its message.
+const echo = {
+	'~standard': {
+		version: 1,
+		vendor: 'test',
+		validate: (value) => (value === 'good' ? { value } : { issues: [{ message: \`rejected \${String(value)}\` }] }),
+	},
+};
+
+export default defineConfig({
+	file: new URL('./app.config.yaml', import.meta.url),
+	environments: ['development', 'production'],
+	env: {
+		PORT: z.coerce.number().int().positive(),
+		DATABASE_URL: z.url(),
+		TOKEN: echo,
+		SENTRY_DSN: z.url().optional(),
+	},
+	schema: z.object({
+		name: z.string(),
+		server: z.object({ host: z.string(), port: z.number() }),
+		database: z.object({ url: z.string(), dsn: z.string().startsWith('postgres://', { error: (issue) => \`bad dsn \${String(issue.input)}\` }) }),
+		token: z.string(),
+	}),
+});
+`;
+
+const fixture = {
+	'package.json': '{ "type": "module" }',
+	'tsconfig.json': `{
+	// JSONC, with comments and trailing commas.
+	"contentMappers": [
+		{ "package": "tyfigo", "options": { "contracts": { "config/app.config.yaml": "config/app.ts", }, }, },
+	],
+}
+`,
+	'config/app.ts': contract,
+	'config/app.config.yaml': [
+		'name: app',
+		'server:',
+		'  host: localhost',
+		'  port: ${PORT:-3000}',
+		'database:',
+		'  url: ${DATABASE_URL}',
+		'  dsn: postgres://app:${TOKEN}@db',
+		'token: ${TOKEN}',
+		'',
+	].join('\n'),
+	'config/app.production.config.yaml': 'server:\n  host: 0.0.0.0\n',
+	// Structural mode must never read these: each would fail the check.
+	'.env': 'PORT=not-a-number\n',
+	'.env.local': 'PORT=not-a-number\n',
+	'.env.example': 'PORT=not-a-number\nDATABASE_URL=\n',
+	'config/.env': 'PORT=not-a-number\n',
+	'prod.env': `PORT=8080\nDATABASE_URL=postgres://db.internal/app\nTOKEN=good\n`,
+	'bad.env': `PORT=8080\nDATABASE_URL=postgres://db.internal/app\nTOKEN=${secret}\n`,
+};
+
+describe('tyfigo check, structural', () => {
+	it('checks every declared environment without reading .env files or the environment', async () => {
+		const root = await makeProject(fixture);
+		const result = tyfigo(['check'], root, { PORT: 'not-a-number', APP_ENV: 'staging' });
+		expect(result.stderr).toBe('');
+		expect(result.stdout).toBe(
+			[
+				'ok   config/app.ts (development), 3 values unchecked',
+				'ok   config/app.ts (production), 3 values unchecked',
+				'Unchecked values come from environment variables without a default. Check them with --env-file or --process-env.',
+				'',
+			].join('\n'),
+		);
+		expect(result.status).toBe(0);
+	});
+
+	it('reports unknown variables and schema issues outside unchecked values', async () => {
+		const root = await makeProject({
+			...fixture,
+			'config/app.production.config.yaml': 'server:\n  host: ${HOSTNAME}\n  port: oops\n',
+		});
+		const result = tyfigo(['check', 'config/app.ts', '--env', 'production'], root);
+		expect(result.stdout).toBe(
+			[
+				"config/app.production.config.yaml:2:9 [unknown-variable] Environment variable 'HOSTNAME' is not declared in the contract's env",
+				'fail config/app.ts (production): 1 problem, 3 values unchecked',
+				'Unchecked values come from environment variables without a default. Check them with --env-file or --process-env.',
+				'',
+			].join('\n'),
+		);
+		expect(result.status).toBe(1);
+
+		const schema = tyfigo(
+			['check', '--env', 'production'],
+			await makeProject({ ...fixture, 'config/app.production.config.yaml': 'server:\n  port: oops\n' }),
+		);
+		expect(schema.stdout).toContain(
+			'config/app.production.config.yaml:2:9 [schema] server.port: Invalid input: expected number, received string',
+		);
+		expect(schema.stdout).not.toContain('database');
+		expect(schema.status).toBe(1);
+	});
+
+	it('decodes defaults through the variable schema', async () => {
+		const root = await makeProject({
+			...fixture,
+			'config/app.config.yaml': fixture['config/app.config.yaml'].replace('${PORT:-3000}', '${PORT:-x}'),
+		});
+		const result = tyfigo(['check', '--env', 'development'], root);
+		expect(result.stdout).toMatch(
+			/^config\/app\.config\.yaml:4:9 \[invalid-variable\] Environment variable 'PORT' is invalid: /mu,
+		);
+		expect(result.status).toBe(1);
+	});
+
+	it('prints JSON', async () => {
+		const root = await makeProject(fixture);
+		const result = tyfigo(['check', '--format', 'json', '--env', 'production'], root);
+		expect(JSON.parse(result.stdout)).toEqual({
+			mode: 'structural',
+			ok: true,
+			results: [{ contract: 'config/app.ts', environment: 'production', unchecked: 3, diagnostics: [] }],
+		});
+		expect(result.status).toBe(0);
+	});
+
+	it('reports an environment the contract does not declare', async () => {
+		const root = await makeProject(fixture);
+		const result = tyfigo(['check', '--env', 'staging'], root);
+		expect(result.stdout).toContain(
+			"[unknown-environment] The environment is not one of the contract's environments: development, production",
+		);
+		expect(result.status).toBe(1);
+	});
+});
+
+describe('tyfigo check, resolved', () => {
+	it('resolves exactly the given env files', async () => {
+		const root = await makeProject(fixture);
+		const result = tyfigo(['check', '--env-file', 'prod.env'], root);
+		expect(result.stdout).toBe('ok   config/app.ts (development)\nok   config/app.ts (production)\n');
+		expect(result.status).toBe(0);
+	});
+
+	it('resolves the process environment', async () => {
+		const root = await makeProject(fixture);
+		const env = { PORT: '8080', DATABASE_URL: 'postgres://db/app', TOKEN: 'good' };
+		expect(tyfigo(['check', '--process-env', '--env', 'production'], root, env).status).toBe(0);
+		expect(tyfigo(['check', '--process-env', '--env', 'production'], root).stdout).toContain(
+			"[missing-variable] Environment variable 'DATABASE_URL' is not set",
+		);
+	});
+
+	it('never prints a secret', async () => {
+		const root = await makeProject(fixture);
+		for (const format of ['text', 'json']) {
+			const result = tyfigo(['check', '--env-file', 'bad.env', '--format', format], root);
+			expect(result.status).toBe(1);
+			expect(result.stdout + result.stderr).not.toContain(secret);
+			expect(result.stdout).toContain('[redacted]');
+		}
+		const text = tyfigo(['check', '--env-file', 'bad.env', '--env', 'production'], root).stdout;
+		expect(text).toContain(
+			"config/app.config.yaml:8:8 [invalid-variable] Environment variable 'TOKEN' is invalid: rejected [redacted]",
+		);
+	});
+
+	it('reports schema issues inside embedded placeholders without the secret', async () => {
+		const root = await makeProject({
+			...fixture,
+			'config/app.config.yaml': fixture['config/app.config.yaml'].replace('postgres://app', 'mysql://app'),
+		});
+		const result = tyfigo(['check', '--env-file', 'prod.env', '--env', 'production'], root, {});
+		expect(result.stdout).toContain(
+			'config/app.config.yaml:7:8 [schema] database.dsn: bad dsn mysql://app:[redacted]@db',
+		);
+		expect(result.status).toBe(1);
+	});
+});
+
+describe('tyfigo check, usage', () => {
+	it('exits 2 without contracts', async () => {
+		const root = await makeProject({ 'package.json': '{}' });
+		const result = tyfigo(['check'], root);
+		expect(result.stderr).toContain('No contracts given');
+		expect(result.status).toBe(2);
+	});
+
+	it('exits 2 on bad flags, commands, files and contracts', async () => {
+		const root = await makeProject({ ...fixture, 'config/plain.ts': 'export default 1;\n' });
+		expect(tyfigo(['check', '--nope'], root).status).toBe(2);
+		expect(tyfigo(['check', '--format', 'xml'], root).status).toBe(2);
+		expect(tyfigo(['check', 'config/missing.ts'], root).status).toBe(2);
+		expect(tyfigo(['check', 'config/plain.ts'], root).stderr).toContain(
+			'has no default export from defineConfig()',
+		);
+		expect(tyfigo(['frobnicate'], root).status).toBe(2);
+		expect(tyfigo([], root).status).toBe(2);
+		expect(tyfigo(['--help'], root)).toMatchObject({ status: 0, stdout: expect.stringContaining('Usage: tyfigo') });
+	});
+});
+
+describe('tyfigo check, in process', () => {
+	// Node itself rejects a missing `--env-file` anywhere in its argv, before the CLI runs, so this runs in process.
+	it('exits 2 for an env file it cannot read', async () => {
+		const root = await makeProject(fixture);
+		let stderr = '';
+		const io = { cwd: root, stdout: () => undefined, stderr: (text: string) => void (stderr += text) };
+		expect(await main(['check', '--env-file', 'missing.env'], io)).toBe(2);
+		expect(stderr).toContain('Cannot read env file missing.env');
+	});
+});

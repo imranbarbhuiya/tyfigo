@@ -1,0 +1,138 @@
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import { describe, expect, it } from 'vitest';
+
+import { imports, tyfigo } from './helpers.ts';
+
+import { makeProject } from '../helpers.ts';
+
+const secret = 'sentinel-secret-41d2e8';
+
+const fixture = {
+	'package.json': '{ "type": "module" }',
+	'config/app.ts': `import { defineConfig } from '${imports.tyfigo}';
+import { z } from '${imports.zod}';
+
+export default defineConfig({
+	file: new URL('./app.config.yaml', import.meta.url),
+	environments: ['development', 'production'],
+	env: { PORT: z.coerce.number(), API_KEY: z.string(), SENTRY_DSN: z.url().optional() },
+});
+`,
+	'config/app.config.yaml': [
+		'server:',
+		'  host: localhost',
+		'  port: ${PORT:-3000}',
+		'api:',
+		'  key: ${API_KEY}',
+		'  url: https://api.example.com',
+		'',
+	].join('\n'),
+	'config/app.production.config.yaml': 'server:\n  host: 0.0.0.0\napi:\n  url: https://api.example.org\n',
+	'config/app.local.config.yaml': 'server:\n  host: dev.local\n',
+};
+
+describe('tyfigo explain', () => {
+	it('prints the winning file, what it overrides and where the value comes from', async () => {
+		const root = await makeProject(fixture);
+		const result = tyfigo(['explain', 'server.host', 'config/app.ts', '--env', 'production'], root);
+		expect(result.stdout).toBe(
+			[
+				'server.host in config/app.ts (production)',
+				'  set by       config/app.production.config.yaml:2',
+				'  overrides    config/app.config.yaml:2',
+				'  from         literal value',
+				'',
+			].join('\n'),
+		);
+		expect(result.status).toBe(0);
+
+		const local = tyfigo(['explain', 'server.host', 'config/app.ts', '--env', 'development'], root);
+		expect(local.stdout).toContain(
+			'  set by       config/app.local.config.yaml:2\n  overrides    config/app.config.yaml:2\n',
+		);
+	});
+
+	it('tells a default from an environment variable, and hides values', async () => {
+		const root = await makeProject(fixture);
+		const unset = tyfigo(['explain', 'server.port', 'config/app.ts'], root);
+		expect(unset.stdout).toContain('  from         default of ${PORT:-…}, because PORT is unset\n');
+		expect(unset.stdout).not.toContain('value');
+
+		const set = tyfigo(['explain', 'server.port', 'config/app.ts', '--show-values'], root, { PORT: '8080' });
+		expect(set.stdout).toContain('  from         environment variable PORT\n  value        "[redacted]"\n');
+		expect(set.stdout).not.toContain('8080');
+
+		const defaulted = tyfigo(['explain', 'server.port', 'config/app.ts', '--show-values'], root);
+		expect(defaulted.stdout).toContain('  value        3000\n');
+	});
+
+	it('redacts environment values inside objects', async () => {
+		const root = await makeProject(fixture);
+		const result = tyfigo(['explain', 'api', 'config/app.ts', '--show-values', '--env', 'production'], root, {
+			API_KEY: secret,
+		});
+		expect(result.stdout).toBe(
+			[
+				'api in config/app.ts (production)',
+				'  merged from  config/app.config.yaml:5',
+				'  merged from  config/app.production.config.yaml:4',
+				'  from         object',
+				'  value        {',
+				'                 "key": "[redacted]",',
+				'                 "url": "https://api.example.org"',
+				'               }',
+				'',
+			].join('\n'),
+		);
+		expect(result.stdout).not.toContain(secret);
+	});
+
+	it('exits 1 for a path the config does not have, and 2 without one', async () => {
+		const root = await makeProject(fixture);
+		const missing = tyfigo(['explain', 'server.missing', 'config/app.ts'], root);
+		expect(missing.stderr).toBe("'server.missing' is not in the config of config/app.ts\n");
+		expect(missing.status).toBe(1);
+		expect(tyfigo(['explain'], root).status).toBe(2);
+	});
+});
+
+describe('tyfigo env example', () => {
+	it('prints every declared variable, marks optional ones and never prints values', async () => {
+		const root = await makeProject(fixture);
+		const result = tyfigo(['env', 'example', 'config/app.ts'], root, { API_KEY: secret, PORT: '8080' });
+		expect(result.stdout).toBe('PORT=\nAPI_KEY=\n# optional\nSENTRY_DSN=\n');
+		expect(result.status).toBe(0);
+		expect(tyfigo(['env', 'config/app.ts'], root).status).toBe(2);
+	});
+});
+
+describe('tyfigo init', () => {
+	it.each(['yaml', 'toml', 'jsonc'])('creates a %s config that passes tyfigo check', async (format) => {
+		const root = await makeProject({ 'package.json': '{ "type": "module" }' });
+		const result = tyfigo(['init', '--format', format], root);
+		expect(result.stdout).toContain(`created config/app.config.${format}\n`);
+		expect(result.stdout).toContain(
+			`"contracts": {\n\t\t\t\t\t"config/app.config.${format}": "config/app.ts"\n\t\t\t\t}`,
+		);
+		expect(result.status).toBe(0);
+
+		const contract = join(root, 'config/app.ts');
+		await writeFile(contract, (await readFile(contract, 'utf8')).replace("'tyfigo'", `'${imports.tyfigo}'`));
+		const check = tyfigo(['check', 'config/app.ts', '--process-env'], root, { PORT: '8080' });
+		expect(check.stdout).toBe(
+			'ok   config/app.ts (development)\nok   config/app.ts (test)\nok   config/app.ts (production)\n',
+		);
+	});
+
+	it('writes into --dir and refuses to overwrite', async () => {
+		const root = await makeProject({ 'settings/app.config.yaml': 'keep: me\n' });
+		const result = tyfigo(['init', '--dir', 'settings'], root);
+		expect(result.stderr).toBe('tyfigo: Refusing to overwrite settings/app.config.yaml\n');
+		expect(result.status).toBe(1);
+		expect(await readFile(join(root, 'settings/app.config.yaml'), 'utf8')).toBe('keep: me\n');
+		await expect(readFile(join(root, 'settings/app.ts'), 'utf8')).rejects.toThrow();
+		expect(tyfigo(['init', '--format', 'xml'], root).status).toBe(2);
+	});
+});
