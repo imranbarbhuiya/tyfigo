@@ -1,5 +1,4 @@
 {
-	"$schema": "./node_modules/@effect/tsgo/schema.json",
 	"compilerOptions": {
 		"target": "es2024",
 		"lib": ["es2024"],
@@ -20,8 +19,7 @@
 		"allowImportingTsExtensions": true,
 		"resolveJsonModule": true,
 		"skipLibCheck": true,
-		"noEmit": true,
-		"plugins": [{ "name": "@effect/language-service", "allowedUnstableApis": ["@effect/vitest"] }]
+		"noEmit": true
 	},
 	"include": ["src", "tests", "*.ts"]
 }

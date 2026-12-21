@@ -13,19 +13,17 @@ export default defineConfig({
 		typeAware: true,
 	},
 	rules: {
-		'mahir-effect/no-run-outside-edge': [
-			2,
-			{
-				allow: [
-					'src/index.ts',
-					'src/index.browser.ts',
-					'src/core/sync.ts',
-					'src/runtime/load.ts',
-					'**/*.test.ts',
-					'**/scripts/**',
-				],
-			},
-		],
+		'mahir-effect/no-run-outside-edge': [2, { allow: ['**/*.test.ts', '**/scripts/**'] }],
+		// bun lint has no native implementation of these tsdoc fragment rules.
+		'jsdoc/check-access': 0,
+		'jsdoc/check-property-names': 0,
+		'jsdoc/empty-tags': 0,
+		'jsdoc/implements-on-classes': 0,
+		'jsdoc/no-defaults': 0,
+		'jsdoc/require-param-name': 0,
+		'jsdoc/require-property': 0,
+		'jsdoc/require-property-description': 0,
+		'jsdoc/require-property-name': 0,
 	},
 	overrides: [
 		{

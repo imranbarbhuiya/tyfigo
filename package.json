@@ -120,18 +120,18 @@
 	},
 	"scripts": {
 		"build": "tsdown",
-		"typecheck": "tsc -p tsconfig.json",
-		"lint": "oxlint --fix .",
-		"lint:check": "oxlint .",
-		"format": "oxfmt",
-		"format:check": "oxfmt --check",
+		"typecheck": "bun check --no-script",
+		"lint": "bun lint --no-script --fix .",
+		"lint:check": "bun lint --no-script .",
+		"format": "bun fmt --no-script",
+		"format:check": "bun fmt --no-script --check",
 		"test": "vitest run",
 		"test:watch": "vitest",
 		"update": "bun update --interactive",
 		"bump": "cliff-jumper",
 		"check-update": "cliff-jumper --dry-run",
 		"prepack": "bun run build",
-		"prepare": "husky .github/husky && effect-tsgo patch --typescript --oxlint"
+		"prepare": "husky .github/husky"
 	},
 	"dependencies": {
 		"@rgrove/parse-xml": "^5.0.0",
@@ -145,7 +145,6 @@
 	"devDependencies": {
 		"@commitlint/cli": "^21.2.4",
 		"@commitlint/config-conventional": "^21.2.4",
-		"@effect/tsgo": "^0.79.0",
 		"@effect/vitest": "^4.0.7",
 		"@favware/cliff-jumper": "^6.1.0",
 		"@imranbarbhuiya/oxc-config": "^0.4.1",
@@ -164,7 +163,6 @@
 		"next": "^16.4.6",
 		"oxfmt": "^0.75.0",
 		"oxlint": "1.98.0",
-		"oxlint-tsgolint": "^7.1.2000",
 		"react": "^19.3.1",
 		"react-dom": "^19.3.1",
 		"rolldown": "^1.2.15",
@@ -223,8 +221,8 @@
 		}
 	},
 	"lint-staged": {
-		"*": "oxfmt --no-error-on-unmatched-pattern",
-		"*.{js,mjs,cjs,ts,mts,cts}": "oxlint --fix --no-error-on-unmatched-pattern"
+		"*": "bun fmt --no-script",
+		"*.{js,mjs,cjs,ts,mts,cts}": "bun lint --no-script --fix"
 	},
 	"commitlint": {
 		"extends": [
@@ -258,5 +256,5 @@
 	"engines": {
 		"node": ">=24"
 	},
-	"packageManager": "bun@1.4.4"
+	"packageManager": "bun@1.5.0"
 }
