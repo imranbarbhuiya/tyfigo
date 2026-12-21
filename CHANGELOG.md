@@ -1,6 +1,22 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
+# [0.3.0](https://github.com/imranbarbhuiya/tyfigo/compare/v0.2.1...v0.3.0) - (2026-12-21)
+
+## 🚀 Features
+
+- Contracts, CLI and an Effect-free core on TypeScript 7.1 (#23) ([e9691e5](https://github.com/imranbarbhuiya/tyfigo/commit/e9691e53db0074712dcbe9302989a51428c2e1cf))
+  - 💥 **BREAKING CHANGE:** `effect` is now an optional peer dependency, used only by `tyfigo/effect`.
+  - 💥 **BREAKING CHANGE:** The `configSource` symbol is removed; use `getConfigSource()`.
+  - 💥 **BREAKING CHANGE:** `withTyfigo` no longer takes `local`, and type checks only when content mappers are configured.
+  - 💥 **BREAKING CHANGE:** `.env` files load in Next.js order, and `.env.local` is skipped in `test`.
+  - 💥 **BREAKING CHANGE:** `APP_ENV` wins over `NODE_ENV`, `local` is not a valid environment name, and local layers apply only in development outside CI.
+  - 💥 **BREAKING CHANGE:** Importing a base file whose name has dots at runtime needs a contract.
+  - 💥 **BREAKING CHANGE:** The CLI flag is `--dotenv`.
+  - 💥 **BREAKING CHANGE:** Schema errors are thrown as new `ConfigError`s, and Effect defects become `ConfigError`.
+  - 💥 **BREAKING CHANGE:** Files over 1 MiB and nesting deeper than 64 levels are rejected.
+  - 💥 **BREAKING CHANGE:** Generated modules export `TyfigoBase`, and `check --format json` adds an `incomplete` field.
+
 # [0.2.1](https://github.com/imranbarbhuiya/tyfigo/compare/v0.2.0...v0.2.1) - (2026-11-01)
 
 ## 🐛 Bug Fixes
