@@ -181,6 +181,12 @@ describe('findNodeOnlyImports', () => {
 		expect(reported('const a = 1;\nconst { configProviderFromFile } = await import ( "tyfigo/effect" );')).toEqual([
 			"main.ts:2:42 - configProviderFromFile from 'tyfigo/effect'",
 		]);
+		expect(reported('const mod = await import(`tyfigo`);\nmod.loadEnv();')).toEqual([
+			"main.ts:1:19 - loadEnv from 'tyfigo'",
+		]);
+		expect(reported("const { layerEnv } = require('tyfigo/effect');")).toEqual([
+			"main.ts:1:22 - layerEnv from 'tyfigo/effect'",
+		]);
 	});
 
 	it('reports every Node.js-only import with its position', () => {

@@ -114,8 +114,8 @@ next build.
 /srv/app/src/client.ts:1:1 - loadEnv from 'tyfigo' reads files and environment variables with Node.js, so it cannot run in a browser bundle. Call it in server code, or set the tyfigo plugin's target option to 'server' if this bundle runs on a server.
 ```
 
-A dynamic `import('tyfigo')` fails the build too when the file mentions one of these names anywhere, as in
-`(await import('tyfigo')).loadEnv`.
+An `import('tyfigo')` or `require('tyfigo')` fails the build too when the file mentions one of these names anywhere, as in
+`(await import('tyfigo')).loadEnv`. A local function with the same name in that file counts as well; rename it.
 
 Next.js with Turbopack reports it as an export that `tyfigo` doesn't have. `loadConfig` and `configProvider` work in the
 browser. Bundlers that resolve the `browser` export condition get entries of `tyfigo` and `tyfigo/effect` without the

@@ -49,9 +49,9 @@ const nodeOnlyExports: Readonly<Record<string, readonly string[]>> = {
 
 const tyfigoSource = /\bfrom\s*["'](tyfigo(?:\/effect)?)["']/gu;
 
-const tyfigoDynamicImport = /\bimport\s*\(\s*["'](tyfigo(?:\/effect)?)["']\s*\)/gu;
+const tyfigoDynamicImport = /\b(?:import|require)\s*\(\s*(["'`])(tyfigo(?:\/effect)?)\1\s*\)/gu;
 
-export const tyfigoImportPattern = /["']tyfigo(?:\/effect)?["']/u;
+export const tyfigoImportPattern = /["'`]tyfigo(?:\/effect)?["'`]/u;
 
 const usesNamespaceMember = (code: string, namespace: string, name: string) =>
 	new RegExp(String.raw`(?<![\w$.])${namespace.replaceAll('$', String.raw`\$`)}\s*\??\.\s*${name}\b`, 'u').test(code);
@@ -99,10 +99,10 @@ export const findNodeOnlyImports = (code: string, id: string): string[] => {
 		);
 		for (const name of used) messages.push(nodeOnlyMessage(location(code, id, start), name, source));
 	}
-	// A dynamic import's exports can be reached in too many ways to follow, so any mention of a Node.js-only name in the file
-	// counts as a use.
+	// The exports of an import() or require() can be reached in too many ways to follow, so any mention of a Node.js-only name
+	// in the file counts as a use.
 	for (const match of code.matchAll(tyfigoDynamicImport)) {
-		const source = match[1] ?? '';
+		const source = match[2] ?? '';
 		const used = (nodeOnlyExports[source] ?? []).filter((name) =>
 			new RegExp(String.raw`(?<![\w$])${name}\b`, 'u').test(code),
 		);
