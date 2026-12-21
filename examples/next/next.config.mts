@@ -1,4 +1,5 @@
 import { withTyfigo } from 'tyfigo/next';
 
-// This project types config imports with the content mapper, which Next's own type check cannot run.
-export default withTyfigo({}, { typeCheck: true });
+// tsconfig.json registers the content mapper, which Next's own type check cannot run, so withTyfigo runs
+// tsc --noEmit --runExternalCode after the production compile instead.
+export default withTyfigo({});

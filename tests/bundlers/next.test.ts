@@ -149,6 +149,28 @@ describe.each([
 	});
 });
 
+describe('next build with a content mapper in tsconfig.json', () => {
+	it('type-checks with tsc --runExternalCode instead of failing with TS18068', { timeout: 180_000 }, async () => {
+		const fixture = await makeNextFixture('client.config.yaml');
+		await cp(join(repository, 'tests/fixtures/mapper/other-mapper'), join(fixture, 'node_modules/other-mapper'), {
+			recursive: true,
+		});
+		await writeFile(
+			join(fixture, 'tsconfig.json'),
+			JSON.stringify({
+				compilerOptions: { strict: true, noEmit: true, jsx: 'preserve', skipLibCheck: true, types: [] },
+				contentMappers: [{ package: 'other-mapper', extensions: ['.data'] }],
+				include: ['check.ts'],
+			}),
+		);
+		await writeFile(join(fixture, 'check.ts'), "export const port: number = '3000';\n");
+		const output = await nextBuild(fixture, []);
+		expect(output).not.toContain('TS18068');
+		expect(output).toContain("check.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.");
+		expect(output).toContain('Type check failed: tsc --noEmit --runExternalCode');
+	});
+});
+
 describe('withTyfigo', () => {
 	it('leaves the Next.js type check alone by default', () => {
 		const config = withTyfigo({ typescript: { tsconfigPath: 'tsconfig.app.json' } });
@@ -162,6 +184,22 @@ describe('withTyfigo', () => {
 		expect(config.experimental?.useTypeScriptCli).toBe(true);
 		expect(config.compiler?.runAfterProductionCompile).toBeTypeOf('function');
 		expect(withTyfigo({}, { typeCheck: false }).typescript).toBeUndefined();
+	});
+
+	it('turns the tsc check on by default for a tsconfig with content mappers, inherited through extends', async () => {
+		const project = await makeProject({
+			'base.json': '{ "contentMappers": [{ "package": "tyfigo" }] }',
+			// JSONC, like a real tsconfig.
+			'tsconfig.json': '{\n\t// Inherits contentMappers.\n\t"extends": "./base.json",\n}\n',
+		});
+		const typescript = { tsconfigPath: join(project, 'tsconfig.json') };
+		const config = withTyfigo({ typescript });
+		expect(config.typescript).toEqual({ ...typescript, ignoreBuildErrors: true });
+		expect(config.compiler?.runAfterProductionCompile).toBeTypeOf('function');
+
+		const off = withTyfigo({ typescript }, { typeCheck: false });
+		expect(off.typescript).toEqual({ ...typescript, ignoreBuildErrors: true });
+		expect(off.compiler).toBeUndefined();
 	});
 
 	it('keeps the user webpack config and Turbopack rules', () => {

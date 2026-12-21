@@ -18,7 +18,7 @@ export default withTyfigo({});
   environment variables read then too.
 
 Options: `environment` (setting it fixes the server's environment), `local`, `dir`, `envFiles`, `runtime` and `typeCheck`
-(default `false`, see [Type checking](#type-checking)).
+(see [Type checking](#type-checking)).
 
 ## Server and client config
 
@@ -69,31 +69,28 @@ export function Banner() {
 
 ## Type checking
 
-`next build` runs its own type check, without `--runExternalCode`. If `tsconfig.json` registers the content mapper, that check
+`next build` runs its own type check, without `--runExternalCode`. If `tsconfig.json` registers a content mapper, that check
 fails:
 
 ```txt
 tsconfig.json(20,2): error TS18068: Content mappers require the '--runExternalCode' command line flag to be enabled.
 ```
 
-Pick one of two setups.
+So when the tsconfig (`typescript.tsconfigPath`, or `tsconfig.json` in the directory `next` runs in) registers content
+mappers, directly or through `extends`, `withTyfigo` turns Next's check off (`typescript.ignoreBuildErrors`) and runs
+`tsc --noEmit --runExternalCode` on that tsconfig after the production compile. The build fails when tsc reports errors. The
+[next example](https://github.com/imranbarbhuiya/tyfigo/tree/main/examples/next) uses this.
 
-### Let withTyfigo run tsc
-
-```ts title="next.config.mts"
-import { withTyfigo } from 'tyfigo/next';
-
-export default withTyfigo({}, { typeCheck: true });
-```
-
-With `typeCheck: true`, `withTyfigo` turns Next's check off (`typescript.ignoreBuildErrors`) and runs
-`tsc --noEmit --runExternalCode` on the project's tsconfig after the production compile. The build fails when tsc reports
-errors. The [next example](https://github.com/imranbarbhuiya/tyfigo/tree/main/examples/next) uses this.
+| `typeCheck`         | tsconfig with `contentMappers`                | tsconfig without           |
+| ------------------- | --------------------------------------------- | -------------------------- |
+| unset (the default) | Next's check off, tsc runs after the compile  | Next's check runs          |
+| `true`              | Next's check off, tsc runs after the compile  | Next's check off, tsc runs |
+| `false`             | Next's check off, nothing runs: run tsc in CI | Next's check runs          |
 
 ### Keep the mapper in a separate tsconfig
 
-Leave `typeCheck` off and keep `contentMappers` out of `tsconfig.json`, so Next's own check runs as usual. Put the mapper in a
-second tsconfig and run it as its own CI step:
+Keep `contentMappers` out of `tsconfig.json`, so Next's own check runs as usual. Put the mapper in a second tsconfig and run
+it as its own CI step:
 
 ```jsonc title="tsconfig.config.json"
 {

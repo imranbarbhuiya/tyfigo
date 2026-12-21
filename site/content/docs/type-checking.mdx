@@ -269,6 +269,6 @@ See [Errors](/docs/errors) for every code.
 
 ## Next.js
 
-`next build` runs its own type check without `--runExternalCode`, and fails with `TS18068` when `tsconfig.json` registers a
-content mapper. Either pass `{ typeCheck: true }` to `withTyfigo`, or keep the mapper in a separate tsconfig. See
+`next build` runs its own type check without `--runExternalCode`, which fails with `TS18068` when `tsconfig.json` registers a
+content mapper. `withTyfigo` sees the mapper and runs `tsc --runExternalCode` instead. See
 [Next.js](/docs/bundlers/next#type-checking).

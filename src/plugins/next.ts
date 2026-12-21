@@ -8,15 +8,18 @@ import process from 'node:process';
 import { loaderOptions, loaderPath, turbopackRules } from './turbopack.ts';
 
 import { configPathPattern } from '../core/index.ts';
+import { contentMappers } from '../tsconfig.ts';
 
 import type { TyfigoPluginOptions } from './shared.ts';
 import type { NextConfig } from 'next';
 
 export interface WithTyfigoOptions extends Omit<TyfigoPluginOptions, 'target'> {
 	/**
-	 * `next build` type-checks without `--runExternalCode`, so TypeScript cannot type config imports. When this is on, Next's
-	 * own check is turned off and `tsc --noEmit --runExternalCode` runs after the production compile instead. Off by default, so
-	 * CI can run `tsc --noEmit --runExternalCode` as its own step.
+	 * `next build` type-checks without `--runExternalCode`, which fails with TS18068 when the tsconfig registers content mappers.
+	 * When this is on, Next's own check is turned off and `tsc --noEmit --runExternalCode` runs after the production compile
+	 * instead. By default it is on when the tsconfig (`typescript.tsconfigPath`, or `tsconfig.json` in the current directory)
+	 * registers content mappers. `false` keeps Next's check off for such a tsconfig without running tsc, for when CI runs
+	 * `tsc --noEmit --runExternalCode` as its own step.
 	 */
 	readonly typeCheck?: boolean | undefined;
 }
@@ -48,7 +51,7 @@ export const typeCheck = async (projectDir: string, tsconfigPath = 'tsconfig.jso
  * Edge code, and a type check that can read config imports.
  */
 export const withTyfigo = (nextConfig: NextConfig = {}, options: WithTyfigoOptions = {}): NextConfig => {
-	const { typeCheck: check = false, ...loader } = options;
+	const { typeCheck: check, ...loader } = options;
 	const rule = (target: 'server' | 'browser') => ({
 		test: configPathPattern,
 		type: 'javascript/auto',
@@ -78,11 +81,17 @@ export const withTyfigo = (nextConfig: NextConfig = {}, options: WithTyfigoOptio
 			return nextConfig.webpack ? nextConfig.webpack(webpackConfig, context) : webpackConfig;
 		},
 	};
-	if (!check) return config;
+	const tsconfig = resolve(nextConfig.typescript?.tsconfigPath ?? 'tsconfig.json');
+	const hasMappers = (contentMappers(tsconfig)?.mappers.length ?? 0) > 0;
+	const runTsc = check ?? hasMappers;
+	if (!runTsc && !hasMappers) return config;
 
+	// Next's own check can't run content mappers.
+	const typescript = { ...nextConfig.typescript, ignoreBuildErrors: true };
+	if (!runTsc) return { ...config, typescript };
 	return {
 		...config,
-		typescript: { ...nextConfig.typescript, ignoreBuildErrors: true },
+		typescript,
 		compiler: {
 			...nextConfig.compiler,
 			runAfterProductionCompile: async (metadata) => {
