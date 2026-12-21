@@ -212,6 +212,20 @@ describe('loadEnv', () => {
 		expect((error as Error).stack?.split('\n')[0]).toBe('[redacted]: failed [redacted]');
 		expect(Object.keys(error as object)).toEqual(['code']);
 		expectNoSecret(surfaces(error));
+
+		// Only a string code is kept: a number could hold a secret that the text redaction can't match.
+		const numeric = {
+			'~standard': {
+				...custom['~standard'],
+				validate: () => {
+					throw Object.assign(new Error(`failed ${long}`), { code: 1_234_567_890 });
+				},
+			},
+		} as const;
+		const numericError = thrown(() => loadEnv(numeric, env({ TOKEN: long })));
+		expect((numericError as Error).message).toBe('failed [redacted]');
+		expect(Object.keys(numericError as object)).toEqual([]);
+		expect(numericError).not.toHaveProperty('code');
 	});
 
 	it('redacts a defect of an Effect Schema', async () => {
