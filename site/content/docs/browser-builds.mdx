@@ -32,12 +32,12 @@ A literal `$${` is allowed.
 
 The options each integration takes:
 
-| Integration                                               | Options                                                        |
-| --------------------------------------------------------- | -------------------------------------------------------------- |
-| Vite, Rollup, Rolldown, esbuild, webpack, Rspack, Rsbuild | `target`, `environment`, `local`, `dir`, `envFiles`, `runtime` |
-| Next.js (`withTyfigo`)                                    | `environment`, `dir`, `envFiles`, `runtime`, `typeCheck`       |
-| Jest (`tyfigo/jest`)                                      | `environment`, `local`, `dir`, `envFiles`, `runtime`           |
-| Bun (`tyfigo/bun`)                                        | `environment`, `dir`, `envFiles`                               |
+| Integration                                               | Options                                                                |
+| --------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Vite, Rollup, Rolldown, esbuild, webpack, Rspack, Rsbuild | `target`, `environment`, `local`, `dir`, `envFiles`, `runtime`         |
+| Next.js (`withTyfigo`)                                    | `environment`, `dir`, `envFiles`, `runtime`, `projectDir`, `typeCheck` |
+| Jest (`tyfigo/jest`)                                      | `environment`, `local`, `dir`, `envFiles`, `runtime`                   |
+| Bun (`tyfigo/bun`)                                        | `environment`, `dir`, `envFiles`                                       |
 
 `target: 'browser' | 'server'` overrides the detected target. Next.js decides per layer, and Bun from `Bun.build`'s
 `target`. `local` only matters where a config resolves when the code runs without a bundle; server bundles and browser builds

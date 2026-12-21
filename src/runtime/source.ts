@@ -34,7 +34,7 @@ export interface ConfigSource {
 	readonly position: (path: Path) => SourcePosition | undefined;
 }
 
-const registryKey = Symbol.for('tyfigo.sources');
+const registryKey = Symbol.for('tyfigo.sources.v1');
 
 const registry = globalThis as { [registryKey]?: WeakMap<object, ConfigSource> };
 

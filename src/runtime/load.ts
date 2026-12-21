@@ -1,10 +1,11 @@
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 
-import { envDirectories, findProjectRoot, isFile, layerDirectories } from '../core/files.ts';
+import { envDirectories, findProjectRoot, isFile, layerDirectories, readText } from '../core/files.ts';
 import {
 	allowLocal,
 	configFileDescription,
 	discoverEnvironments,
+	discoverLayers,
 	envFileNames,
 	environmentFileName,
 	invalidEnvironment,
@@ -208,6 +209,27 @@ const bundledServerModule = (file: string, options: LoadOptions): LoadResult => 
 				...(layer.kind === 'environment' ? { environment } : {}),
 				text: layer.text,
 			});
+		}
+		// A deployment may mount the packaged base while the bundle carries an environment layer. `prepareConfig` cannot
+		// return those layers without a base, so collect the packaged files independently in that case.
+		if (result.layers.length === 0) {
+			const format = parseConfigPath(file)?.format;
+			if (format) {
+				for (const layer of discoverLayers(file, environment, false)) {
+					if (layer.kind !== 'environment') continue;
+					const content = readText(layer.file);
+					for (const problem of content.problems) problems.set(JSON.stringify(problem), problem);
+					if (content.value === undefined) continue;
+					const parsed = format.parse(content.value, layer.file);
+					for (const problem of parsed.problems) problems.set(JSON.stringify(problem), problem);
+					layers.set(layer.file, {
+						file: name(layer.file),
+						kind: layer.kind,
+						environment,
+						text: content.value,
+					});
+				}
+			}
 		}
 		for (const path of watchFilesOf(file, environment, options)) watchFiles.add(path);
 	}

@@ -202,6 +202,23 @@ describe('withTyfigo', () => {
 		expect(off.compiler).toBeUndefined();
 	});
 
+	it('resolves the mapper from projectDir when Next runs from a monorepo root', async () => {
+		const project = await makeProject({
+			'tsconfig.json': '{ "contentMappers": [{ "package": "tyfigo" }] }',
+		});
+		const config = withTyfigo({}, { projectDir: project });
+		expect(config.typescript).toEqual({ ignoreBuildErrors: true });
+		expect(config.compiler?.runAfterProductionCompile).toBeTypeOf('function');
+	});
+
+	it('explains when Next discovers a mapper under a different projectDir', async () => {
+		const actual = await makeProject({ 'tsconfig.json': '{ "contentMappers": [{ "package": "tyfigo" }] }' });
+		const config = withTyfigo({}, { projectDir: '/tmp/tyfigo-missing-project' });
+		await expect(config.compiler?.runAfterProductionCompile?.({ projectDir: actual } as never)).rejects.toThrow(
+			'projectDir: import.meta.dirname',
+		);
+	});
+
 	it('takes neither target nor local', () => {
 		// @ts-expect-error Next.js picks the target per layer.
 		withTyfigo({}, { target: 'server' });

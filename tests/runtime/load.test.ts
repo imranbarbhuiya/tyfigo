@@ -530,3 +530,14 @@ it('defers a mount-only bundled base until deployment', async () => {
 	vi.stubEnv('TYFIGO_CONFIG_DIR', deploy);
 	expect(await evaluateUnder(result.code, 'production')).toEqual({ name: 'mounted' });
 });
+
+it('keeps a packaged environment layer when the packaged base is mounted at runtime', async () => {
+	const root = await makeProject({ 'package.json': '{}', 'app.production.config.yaml': 'tier: packaged\n' });
+	const result = load(join(root, 'app.config.yaml'), { target: 'server', bundle: true, runtime });
+	expect(result.problems).toEqual([]);
+	expect(result.code).toContain('app.production.config.yaml');
+	const deploy = await makeProject({ 'app.config.yaml': 'tier: mounted\nname: app\n' });
+	vi.stubEnv('TYFIGO_CONFIG_DIR', deploy);
+	const config = await evaluateUnder(result.code, 'production');
+	expect(config).toEqual({ tier: 'packaged', name: 'app' });
+});

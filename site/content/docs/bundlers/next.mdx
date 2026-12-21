@@ -17,9 +17,21 @@ export default withTyfigo({});
   the server starts ([Server bundles](/docs/browser-builds#server-bundles)), with `.env` files, `TYFIGO_CONFIG_DIR` and
   environment variables read then too.
 
-Options: `environment` (setting it fixes the server's environment), `dir`, `envFiles`, `runtime` and `typeCheck` (see
+Options: `environment` (setting it fixes the server's environment), `dir`, `envFiles`, `runtime`, `projectDir` and `typeCheck` (see
 [Type checking](#type-checking)). There is no `target`, because Next.js picks it per layer, and no `local`, because server
 bundles and browser builds never read local layers.
+
+When the Next app is in a monorepo and the build runs from the repository root, set `projectDir` to the app directory so
+mapper discovery reads the right tsconfig:
+
+```ts title="next.config.mts"
+import { withTyfigo } from 'tyfigo/next';
+
+export default withTyfigo({}, { projectDir: import.meta.dirname });
+```
+
+If the project directory used by Next contains a tsconfig with content mappers but `withTyfigo` was configured against a
+different directory, the post-compile check fails and names this option.
 
 ## Server and client config
 
