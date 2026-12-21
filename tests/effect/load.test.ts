@@ -168,3 +168,18 @@ describe('layers', () => {
 		}),
 	);
 });
+
+it.effect('redacts an ordinary schema issue before constructing the tagged error', () =>
+	Effect.gen(function* () {
+		const secret = 'effect-sentinel-secret';
+		const schema = z.object({
+			TOKEN: z
+				.string()
+				.superRefine((value, context) => context.addIssue({ code: 'custom', message: `invalid ${value}` })),
+		});
+		const error = yield* Effect.flip(loadEnv(schema, { env: { TOKEN: secret }, envFiles: false }));
+		expect(error.issues).toMatchObject([{ message: 'invalid [redacted]' }]);
+		expect(error._tag).toBe('ConfigValidationError');
+		expect(JSON.stringify(error)).not.toContain(secret);
+	}),
+);

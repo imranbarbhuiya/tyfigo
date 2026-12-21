@@ -1,12 +1,11 @@
 import { ConfigProvider, Effect } from 'effect';
 
+import { ConfigError } from './load.ts';
 import { configProvider } from './provider.ts';
 
 import { resolveConfig } from '../core/resolve.ts';
-import { ConfigValidationError } from '../schema.ts';
 
 import type { ResolveOptions } from '../core/resolve.ts';
-import type { ConfigError } from './load.ts';
 import type { ConfigProviderLayerOptions } from './provider.ts';
 import type { Layer } from 'effect';
 
@@ -18,9 +17,9 @@ export const configProviderFromFile = Effect.fn('configProviderFromFile')(functi
 	file: string,
 	options: ResolveOptions = {},
 ): Effect.fn.Return<ConfigProvider.ConfigProvider, ConfigError> {
-	const result = yield* resolveConfig(file, options);
+	const result = resolveConfig(file, options);
 	if (result.problems.length > 0) {
-		return yield* new ConfigValidationError({
+		return yield* new ConfigError({
 			subject: `config ${result.file}`,
 			issues: result.problems.map((problem) => ({
 				path: [],

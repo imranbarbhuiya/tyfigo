@@ -131,3 +131,58 @@ describe('loadEnv', () => {
 		await expect(loadEnvAsync(env, { cwd, env: {} })).resolves.toEqual({ A: '1' });
 	});
 });
+
+describe('validation redaction', () => {
+	const secret = 'secret-sentinel-000';
+	const echo = z
+		.string()
+		.superRefine((value, context) =>
+			context.addIssue({ code: 'custom', message: `invalid ${value} and ${value}` }),
+		);
+
+	it('redacts all substituted strings inside an issue and preserves the source location', async () => {
+		const root = await makeProject({
+			'.env': `TOKEN=${secret}`,
+			'app.config.yaml': 'url: https://${USER}:${TOKEN}@example.org',
+		});
+		const file = join(root, 'app.config.yaml');
+		const config = resolveConfigModule(file, { env: { USER: 'sentinel-user' } }) as { url: string };
+		const schema = z.object({ url: echo });
+		const error = validationError(() => loadConfig(config, schema));
+		const url = 'https://[redacted]:[redacted]@example.org';
+		expect(error.issues).toEqual([
+			{ path: ['url'], message: `invalid ${url} and ${url}`, location: `${file}:1:6` },
+		]);
+		expect(error.message).not.toContain(secret);
+		expect(JSON.stringify(error)).not.toContain(secret);
+		await expect(loadConfigAsync(config, schema)).rejects.toThrow(error.message);
+	});
+
+	it('redacts dotenv and real environment values in sync and async validation', async () => {
+		const cwd = await makeProject({ '.env': `TOKEN=${secret}` });
+		const schema = z.object({ TOKEN: echo, SHORT: echo });
+		const options = { cwd, env: { SHORT: 'secret-sentinel' } };
+		const error = validationError(() => loadEnv(schema, options));
+		expect(error.issues.map((issue) => issue.message)).toEqual([
+			'invalid [redacted] and [redacted]',
+			'invalid [redacted] and [redacted]',
+		]);
+		expect(error.message).not.toContain(secret);
+		await expect(loadEnvAsync(schema, options)).rejects.toThrow(error.message);
+	});
+});
+
+it('sanitizes thrown and rejected validation messages', async () => {
+	const options = { env: { TOKEN: 'tyfigo-sentinel' }, envFiles: false };
+	const standard = {
+		version: 1,
+		vendor: 'test',
+		validate: () => {
+			throw new Error(`failed ${options.env.TOKEN}`);
+		},
+	} as const;
+	expect(() => loadEnv({ '~standard': standard }, options)).toThrow('failed [redacted]');
+	await expect(
+		loadEnvAsync({ '~standard': { ...standard, validate: async () => standard.validate() } }, options),
+	).rejects.toThrow('failed [redacted]');
+});

@@ -1,8 +1,7 @@
-import { Effect } from 'effect';
+import { configOptions, validateSync, validateAsync } from './schema.ts';
 
-import { decodeConfig } from './schema.ts';
-
-import type { ConfigSchema, LooseInput, SchemaInput, SchemaOutput } from './schema.ts';
+import type { LooseInput, SchemaInput, SchemaOutput } from './schema.ts';
+import type { StandardSchemaV1 } from '@standard-schema/spec';
 
 export type {
 	LocatedSpan,
@@ -26,18 +25,20 @@ export type {
 } from './schema.ts';
 
 /**
- * Validates a config import (or any value) with a Standard Schema or an Effect Schema and returns the schema's output.
+ * Validates a config import (or any value) with a Standard Schema and returns the schema's output.
  *
  * @throws {@link ConfigValidationError} listing every issue, with `file:line:column` when `config` is a config import.
  * @throws TypeError when the schema validates asynchronously; use {@link loadConfigAsync} for those.
  */
-export const loadConfig = <S extends ConfigSchema>(config: LooseInput<SchemaInput<S>>, schema: S): SchemaOutput<S> =>
-	Effect.runSync(decodeConfig(config, schema, { async: false }));
+export const loadConfig = <S extends StandardSchemaV1>(
+	config: LooseInput<SchemaInput<S>>,
+	schema: S,
+): SchemaOutput<S> => validateSync(schema, config, configOptions(config)) as SchemaOutput<S>;
 
 /**
  * {@link loadConfig} for schemas that may validate asynchronously.
  */
-export const loadConfigAsync = async <S extends ConfigSchema>(
+export const loadConfigAsync = async <S extends StandardSchemaV1>(
 	config: LooseInput<SchemaInput<S>>,
 	schema: S,
-): Promise<SchemaOutput<S>> => Effect.runPromise(decodeConfig(config, schema, { async: true }));
+): Promise<SchemaOutput<S>> => validateAsync(schema, config, configOptions(config)) as Promise<SchemaOutput<S>>;

@@ -1,26 +1,34 @@
-import { Data, Effect, Schema, SchemaIssue } from 'effect';
-
 import { formatPath } from './core/positions.ts';
+import { createRedactor } from './core/redact.ts';
 import { getConfigSource } from './runtime/source.ts';
 
-import type { ResolveOptions } from './core/resolve.ts';
+import type { EnvOptions } from './core/env.ts';
+import type { Redact } from './core/redact.ts';
 import type { ConfigSource } from './runtime/source.ts';
 import type { StandardSchemaV1 } from '@standard-schema/spec';
+
+// The public declaration must also work when the optional peer is absent.
+interface SchemaDecoder {
+	readonly '~effect/Schema/Schema': '~effect/Schema/Schema';
+	readonly Type: unknown;
+	readonly Encoded: unknown;
+	readonly DecodingServices: unknown;
+}
 
 /**
  * A Standard Schema (Zod, Valibot, ArkType, …) or an Effect Schema without decoding services.
  */
-export type ConfigSchema = StandardSchemaV1 | Schema.ConstraintDecoder<unknown>;
+export type ConfigSchema = StandardSchemaV1 | (SchemaDecoder & { readonly DecodingServices: never });
 
 export type SchemaInput<S> = S extends StandardSchemaV1
 	? StandardSchemaV1.InferInput<S>
-	: S extends Schema.Top
+	: S extends SchemaDecoder
 		? S['Encoded']
 		: never;
 
 export type SchemaOutput<S> = S extends StandardSchemaV1
 	? StandardSchemaV1.InferOutput<S>
-	: S extends Schema.Top
+	: S extends SchemaDecoder
 		? S['Type']
 		: never;
 
@@ -57,12 +65,15 @@ const formatIssue = (issue: ConfigIssue): string => {
 /**
  * Thrown with every issue at once when a config or the environment does not match its schema.
  */
-export class ConfigValidationError extends Data.TaggedError('ConfigValidationError')<{
+export class ConfigValidationError extends Error {
 	readonly subject: string;
 	readonly issues: readonly ConfigIssue[];
-}> {
-	override get message(): string {
-		return [`Invalid ${this.subject}:`, ...this.issues.map((issue) => `  ${formatIssue(issue)}`)].join('\n');
+
+	constructor(subject: string, issues: readonly ConfigIssue[]) {
+		super([`Invalid ${subject}:`, ...issues.map((issue) => `  ${formatIssue(issue)}`)].join('\n'));
+		this.name = 'ConfigValidationError';
+		this.subject = subject;
+		this.issues = issues;
 	}
 }
 
@@ -80,93 +91,76 @@ const locateIssue = (source: ConfigSource, path: readonly PropertyKey[]): string
 	return position ? `${position.file}:${position.line}:${position.column}` : source.file;
 };
 
-export const toStandardSchema = (schema: ConfigSchema): StandardSchemaV1 =>
-	Schema.isSchema(schema)
-		? Schema.toStandardSchemaV1(schema as Schema.ConstraintDecoder<unknown>, { parseOptions: { errors: 'all' } })
-		: (schema as StandardSchemaV1);
-
 export interface ValidateOptions {
 	readonly subject: string;
 	readonly source?: ConfigSource | undefined;
-	/**
-	 * Allow a schema that validates asynchronously. Without it, an async schema is a defect.
-	 */
-	readonly async: boolean;
-	/**
-	 * Decode an Effect Schema with Effect itself instead of its Standard Schema adapter, so its decoding services are kept.
-	 */
-	readonly native?: boolean | undefined;
-	/**
-	 * Issues found before validation, such as unreadable `.env` files. They fail validation even when the schema passes.
-	 */
+	readonly redact?: Redact | undefined;
 	readonly issues?: readonly ConfigIssue[] | undefined;
 }
 
-const standardFormatter = SchemaIssue.makeFormatterStandardSchemaV1();
-
-const decodeNative = (schema: Schema.Top, value: unknown): Effect.Effect<StandardSchemaV1.Result<unknown>> =>
-	(Schema.decodeUnknownEffect(schema)(value, { errors: 'all' }) as Effect.Effect<unknown, Schema.SchemaError>).pipe(
-		Effect.map((output): StandardSchemaV1.Result<unknown> => ({ value: output })),
-		Effect.catch((error) => Effect.succeed(standardFormatter(error.issue))),
-	);
-
-export const validate = Effect.fn('validate')(function* <S extends ConfigSchema>(
-	schema: S,
-	value: unknown,
-	options: ValidateOptions,
-) {
-	let result: StandardSchemaV1.Result<unknown>;
-	if (options.native && Schema.isSchema(schema)) {
-		result = yield* decodeNative(schema, value);
-	} else {
-		const pending = toStandardSchema(schema)['~standard'].validate(value);
-		if ('then' in pending) {
-			if (!options.async) {
-				void pending.catch(() => undefined);
-				return yield* Effect.die(
-					new TypeError(
-						`The schema for the ${options.subject} validates asynchronously; use loadConfigAsync or loadEnvAsync`,
-					),
-				);
-			}
-			result = yield* Effect.promise(async () => pending);
-		} else {
-			result = pending;
-		}
-	}
-
-	const issues = [
-		...(options.issues ?? []),
-		...(result.issues ?? []).map((issue): ConfigIssue => {
-			const path = Array.from(issue.path ?? [], (segment) =>
-				typeof segment === 'object' ? segment.key : segment,
-			);
-			return {
-				path,
-				message: issue.message,
-				location: options.source && locateIssue(options.source, path),
-			};
-		}),
-	];
-	if (issues.length > 0) return yield* new ConfigValidationError({ subject: options.subject, issues });
-	return (result as StandardSchemaV1.SuccessResult<SchemaOutput<S>>).value;
-});
-
-export const decodeConfig = <S extends ConfigSchema>(
-	config: unknown,
-	schema: S,
-	options: { readonly async: boolean; readonly native?: boolean | undefined },
-) => {
-	const source = configSource(config);
-	return validate(schema, config, {
+export const configOptions = (value: unknown): ValidateOptions => {
+	const source = configSource(value);
+	return {
 		subject: source ? `config ${source.file}` : 'config',
 		source,
-		async: options.async,
-		native: options.native,
-	});
+		// A scalar root has no object on which to attach a ConfigSource.
+		redact: source?.redact ?? (typeof value === 'string' ? createRedactor([value]) : undefined),
+	};
 };
 
-export interface LoadEnvOptions extends ResolveOptions {
+export const validationIssues = (result: StandardSchemaV1.Result<unknown>, options: ValidateOptions): ConfigIssue[] => {
+	const issues = [...(options.issues ?? [])];
+	const redact = options.redact ?? options.source?.redact;
+	for (const issue of result.issues ?? []) {
+		const path = Array.from(issue.path ?? [], (segment) => (typeof segment === 'object' ? segment.key : segment));
+		issues.push({
+			path,
+			message: redact ? redact(issue.message) : issue.message,
+			location: options.source && locateIssue(options.source, path),
+		});
+	}
+	return issues;
+};
+
+const output = <T>(result: StandardSchemaV1.Result<T>, options: ValidateOptions): T => {
+	const issues = validationIssues(result, options);
+	if (result.issues || issues.length > 0) throw new ConfigValidationError(options.subject, issues);
+	return result.value;
+};
+
+// Some custom validators throw or reject instead of returning issues.
+export const validateStandard = <T>(schema: StandardSchemaV1<unknown, T>, value: unknown, options: ValidateOptions) => {
+	const protect = (error: unknown): never => {
+		const redact = options.redact ?? options.source?.redact;
+		const message = error instanceof Error ? error.message : String(error);
+		const safe = redact?.(message);
+		if (safe !== undefined && safe !== message) throw new Error(safe);
+		throw error;
+	};
+	try {
+		const pending = schema['~standard'].validate(value);
+		return 'then' in pending ? pending.catch(protect) : pending;
+	} catch (error) {
+		return protect(error);
+	}
+};
+
+export const validateSync = <T>(schema: StandardSchemaV1<unknown, T>, value: unknown, options: ValidateOptions): T => {
+	const result = validateStandard(schema, value, options);
+	if ('then' in result) {
+		void result.catch(() => undefined);
+		throw new TypeError(`The schema for the ${options.subject} validates asynchronously. Use the async loader.`);
+	}
+	return output(result, options);
+};
+
+export const validateAsync = async <T>(
+	schema: StandardSchemaV1<unknown, T>,
+	value: unknown,
+	options: ValidateOptions,
+): Promise<T> => output(await validateStandard(schema, value, options), options);
+
+export interface LoadEnvOptions extends EnvOptions {
 	/**
 	 * Where to start looking for `.env` files, which are searched there and then in the nearest directory with a
 	 * `package.json`. Defaults to `process.cwd()`.
