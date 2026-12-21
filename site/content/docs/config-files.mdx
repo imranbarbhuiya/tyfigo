@@ -22,10 +22,15 @@ The part before `.config` is the stem. Every file that shares a stem is a layer 
 A contract's `file` (or a direct import) always names the base file. The other layers are found from its name.
 
 A base file's name can't contain dots: the [content mapper](/docs/type-checking) reads the first part of a name as the base,
-so `my.app.config.yaml` is the `app` layer of `my.config.yaml`. A direct import of `my.app.config.yaml` fails with an
-`unsupported-file` problem. The mapper also rejects a direct import with a message to use `contract.load()`, while a
-contract listed in the mapper's `contracts` option still lets its environment layers type-check against that base. Name the
-base `my-app.config.yaml` when you want to import it directly.
+so `my.app.config.yaml` is the `app` layer of `my.config.yaml`. A contract listed in the mapper's `contracts` option can
+still name a dotted base, and its layers type-check against it, but only `contract.load()` can load it: a direct import
+fails at run time with an `unsupported-file` problem. In tsc, any use of its default export is an error that says so:
+
+```txt
+index.ts(2,36): error TS2339: Property 'port' does not exist on type '{ readonly "Import through contract.load(): my.app.config.yaml can't be imported directly": never; }'.
+```
+
+Name the base `my-app.config.yaml` when you want to import it directly.
 
 ## Order
 

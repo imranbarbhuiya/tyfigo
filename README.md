@@ -130,8 +130,8 @@ config/app.production.config.yaml(5,5): error TS2322: Type 'string' is not assig
 [Type checking](https://tyfigo.vercel.app/docs/type-checking) and [Editor setup](https://tyfigo.vercel.app/docs/editor-setup).
 
 The mapper follows the contract map for inherited tsconfigs. A dotted base such as `my.app.config.yaml` can be used by its
-contract and its layers, but importing that base directly is rejected so the runtime path stays unambiguous. Use
-`contract.load()` for it.
+contract and its layers, but only `contract.load()` can load it, so tsc reports any use of its default export:
+`Property 'port' does not exist on type '{ readonly "Import through contract.load(): my.app.config.yaml can't be imported directly": never; }'`.
 
 ## Why tyfigo
 

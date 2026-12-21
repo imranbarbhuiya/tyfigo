@@ -481,11 +481,18 @@ const finish = (module: Writer | undefined, problems: readonly Problem[]): Gener
 	return { text: writer.text, extension: '.ts', mappings: writer.mappings, diagnostics };
 };
 
+/**
+ * A base file's type is also exported as `TyfigoBase`, which its layers import. A type-only import keeps working when the
+ * default export can't be used, as for a dotted base file with a contract.
+ */
+const baseExports = 'export type TyfigoBase = typeof config;\nexport default config;\n';
+
 const baseModule = (generator: Generator, value: unknown) =>
 	new Writer()
 		.write('declare const config: ')
 		.append(generator.type(value, [], ''))
-		.write(';\nexport default config;\n');
+		.write(';\n')
+		.write(baseExports);
 
 const importSpecifier = (from: string, to: string) => {
 	const specifier = relative(dirname(from), to).replaceAll('\\', '/');
@@ -501,7 +508,9 @@ const overrideType =
  */
 const baseImport = (writer: Writer, specifier: string) =>
 	writer
-		.write('// @ts-ignore The base file may exist only where the app runs.\nimport type Base from ')
+		.write(
+			'// @ts-ignore The base file may exist only where the app runs.\nimport type { TyfigoBase as Base } from ',
+		)
 		.map(JSON.stringify(specifier), 0, 0, SpanMapKind.Atom)
 		.write(';\n');
 
@@ -520,7 +529,7 @@ const missingBase = (writer: Writer, file: string, base: string, schemaless: boo
 	const message = `tyfigo${diagnosticCodes['file-not-found']}: Cannot read ${basename(base)}, the base file that ${basename(file)} layers on. ${reason}`;
 	// A failed import is an error type, which turns any conditional type it appears in into `any`. Its keys are still those of
 	// `any`, and only they include `symbol`.
-	const condition = `symbol extends keyof typeof Base ? ${JSON.stringify(message)} : never`;
+	const condition = `symbol extends keyof Base ? ${JSON.stringify(message)} : never`;
 	return writer
 		.map(
 			`(undefined as unknown as (${schemaless ? `unknown extends Input ? ${condition} : never` : condition})) satisfies never;`,
@@ -558,7 +567,7 @@ const layerModule = (generator: Generator, value: unknown, file: string, base: s
 		generator.mapped(statements, 'satisfies', [], 'value', SpanMapKind.Atom).write(' Override<Config>;\n');
 	}
 
-	const writer = baseImport(new Writer(), importSpecifier(file, base)).write('\ntype Config = typeof Base;\n');
+	const writer = baseImport(new Writer(), importSpecifier(file, base)).write('\ntype Config = Base;\n');
 	if (statements.text !== '') writer.write(overrideType);
 	if (usesAt) writer.write('type At<T, K> = T extends object ? (K extends keyof T ? T[K] : any) : any;\n');
 	missingBase(writer.write('\n'), file, base, false);
@@ -594,7 +603,7 @@ const contractPrelude = (contract: string, features: ContractFeatures, inferred:
 	}
 	writer.write('type Contract = unknown extends Input ? ');
 	if (inferred) writer.append(inferred);
-	else writer.write('typeof Base');
+	else writer.write('Base');
 	return writer.write(' : Input;\n');
 };
 
@@ -636,14 +645,20 @@ const contractModule = (generator: Generator, value: unknown, file: string, cont
 	if (base !== undefined) missingBase(writer.write('\n'), file, base, true);
 	const checks = generator.placeholderChecks(value);
 	const statements = contractStatements(generator, value);
-	const parsed = parseConfigPath(file);
-	if (base === undefined && parsed?.stem.includes('.')) {
-		const message = `A dotted base file cannot be imported directly: ${basename(file)}. Use contract.load() to load it.`;
-		writer.write('\n').map(`(${JSON.stringify(message)} satisfies never);`, 0, 0, SpanMapKind.Atom);
-	}
 	if (checks.text !== '') writer.write('\n').append(checks);
 	if (statements.text !== '') writer.write('\n').append(statements);
-	return writer.write('\ndeclare const config: DeepReadonly<Contract>;\nexport default config;\n');
+	if (base !== undefined) {
+		return writer.write('\ndeclare const config: DeepReadonly<Contract>;\nexport default config;\n');
+	}
+	// The runtime loader can't see contracts, so it can't load a dotted base file. Any use of its default export is an error
+	// that says so, while its layers import `TyfigoBase`.
+	if (parseConfigPath(file)?.stem.includes('.')) {
+		const message = `Import through contract.load(): ${basename(file)} can't be imported directly`;
+		return writer.write(
+			`\nexport type TyfigoBase = DeepReadonly<Contract>;\ndeclare const config: { readonly ${JSON.stringify(message)}: never };\nexport default config;\n`,
+		);
+	}
+	return writer.write('\ndeclare const config: DeepReadonly<Contract>;\n').write(baseExports);
 };
 
 /**

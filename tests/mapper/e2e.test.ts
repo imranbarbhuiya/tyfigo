@@ -126,6 +126,22 @@ const withoutBase = (app: string) => ({
 		"import production from './app.production.config.yaml';\nexport const port: number = production.port;\n",
 });
 
+/**
+ * Type checks a project whose contract names the dotted base `my.app.config.yaml`.
+ */
+const dotted = (index: string, include = ['*.ts', '*.yaml']) =>
+	typeCheck({
+		files: {
+			'app.ts': contract.replace("'/project/app.config.yaml'", "'/project/my.app.config.yaml'"),
+			'my.app.config.yaml': 'mode: development\nport: 3000\n',
+			'my.app.production.config.yaml': 'mode: production\n',
+			'index.ts': index,
+		},
+		include,
+		mappers: [{ package: 'tyfigo', extensions, options: { contracts: { 'my.app.config.yaml': 'app.ts' } } }],
+		packages: { zod: join(root, 'node_modules/zod') },
+	});
+
 describe('content mapper', () => {
 	it('uses the package extension defaults with a minimal mapper entry', async () => {
 		const result = await typeCheck({
@@ -684,31 +700,47 @@ describe('content mapper', () => {
 		});
 	});
 
-	it('reads a dotted base file name from the contracts option', async () => {
-		const result = await typeCheck({
-			files: {
-				'app.ts': contract.replace("'/project/app.config.yaml'", "'/project/my.app.config.yaml'"),
-				'my.app.config.yaml': 'mode: development\nport: 3000\n',
-				'my.app.production.config.yaml': 'mode: staging\n',
-				'index.ts': [
-					"import config from './my.app.config.yaml';",
-					"import production from './my.app.production.config.yaml';",
-					'export const port: number = config.port;',
-					"export const mode: 'development' | 'production' = production.mode;",
-					'',
-				].join('\n'),
-			},
-			include: ['*.ts', '*.yaml'],
-			mappers: [{ package: 'tyfigo', extensions, options: { contracts: { 'my.app.config.yaml': 'app.ts' } } }],
-			packages: { zod: join(root, 'node_modules/zod') },
+	describe('a dotted base file name from the contracts option', () => {
+		it('type checks when the base is in the program but not imported', async () => {
+			expect(await dotted('export {};\n')).toEqual({ status: 0, output: [] });
 		});
-		expect(result.status).toBe(2);
-		expect(result.output).toEqual([
-			expect.stringMatching(/^my\.app\.config\.yaml\(1,1\): error TS1360: .*contract\.load\(\)/u),
-			expect.stringMatching(
-				/^my\.app\.production\.config\.yaml\(1,1\): error TS2322: Type '"staging"' is not assignable to type /u,
-			),
-		]);
+
+		it('types its environment layers by the contract', async () => {
+			const index = [
+				"import production from './my.app.production.config.yaml';",
+				"export const mode: 'development' | 'production' = production.mode;",
+				'export const port: number = production.port;',
+				'',
+			].join('\n');
+			expect(await dotted(index)).toEqual({ status: 0, output: [] });
+			const staging = await typeCheck({
+				files: {
+					'app.ts': contract.replace("'/project/app.config.yaml'", "'/project/my.app.config.yaml'"),
+					'my.app.config.yaml': 'mode: development\nport: 3000\n',
+					'my.app.production.config.yaml': 'mode: staging\n',
+					'index.ts': index,
+				},
+				mappers: [
+					{ package: 'tyfigo', extensions, options: { contracts: { 'my.app.config.yaml': 'app.ts' } } },
+				],
+				packages: { zod: join(root, 'node_modules/zod') },
+			});
+			expect(staging.output).toEqual([
+				`my.app.production.config.yaml(1,1): error TS2322: Type '"staging"' is not assignable to type '"development" | "production" | undefined'.`,
+			]);
+		});
+
+		it('is an error to use the base file imported directly', async () => {
+			const result = await dotted(
+				"import config from './my.app.config.yaml';\nexport const port: number = config.port;\n",
+			);
+			expect(result).toEqual({
+				status: 2,
+				output: [
+					`index.ts(2,36): error TS2339: Property 'port' does not exist on type '{ readonly "Import through contract.load(): my.app.config.yaml can't be imported directly": never; }'.`,
+				],
+			});
+		});
 	});
 
 	it('explains a dotted base file name without a contract', async () => {
