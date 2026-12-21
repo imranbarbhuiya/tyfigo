@@ -72,7 +72,9 @@ http:
   debug: ${DEBUG:-false} # a boolean
 ```
 
-- The default (`3000`) is decoded the same way when the variable is unset or empty.
+- The default (`3000`) is decoded the same way when the variable is unset or empty. tsc types `${DEBUG:-false}` as the
+  decoder's output, `boolean`, and checks it at its path, but doesn't read the default's text. `tyfigo check` decodes each
+  default and reports one the schema rejects, such as `${DEBUG:-maybe}`, as an `invalid-variable` problem at its line.
 - A placeholder inside a longer string (`url: http://localhost:${PORT}`) is substituted as text and stays a string.
 - A value the schema rejects is an `invalid-variable` problem at the placeholder.
 - With `env`, a placeholder of an undeclared variable is an `unknown-variable` problem, so a typo such as `${DATABSE_URL}`

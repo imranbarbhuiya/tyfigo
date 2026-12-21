@@ -348,48 +348,90 @@ export default defineConfig({
 		]);
 	});
 
-	it('checks declared variable defaults against their input type, including in schemaless bases', async () => {
-		const schema = await typeCheck({
-			files: {
-				'app.ts': `import { defineConfig } from 'tyfigo';
+	describe('a declared variable with a default', () => {
+		const mappers = [{ package: 'tyfigo', extensions, options: { contracts: { 'app.config.yaml': 'app.ts' } } }];
+		const packages = {
+			zod: join(root, 'node_modules/zod'),
+			valibot: join(root, 'node_modules/valibot'),
+			arktype: join(root, 'node_modules/arktype'),
+		};
+		const index =
+			"import base from './app.config.yaml';\nimport production from './app.production.config.yaml';\nexport { base, production };\n";
+		/**
+		 * Type checks `yaml` as both the base file and the production layer of the contract `app`.
+		 */
+		const both = (app: string, yaml: string, files: Record<string, string> = {}) =>
+			typeCheck({
+				files: {
+					'app.ts': app,
+					'app.config.yaml': yaml,
+					'app.production.config.yaml': yaml,
+					'index.ts': index,
+					...files,
+				},
+				mappers,
+				packages,
+			});
+
+		it.each([
+			[
+				'zod',
+				`import { z } from 'zod';
+const env = {
+	S1: z.stringbool(), S2: z.stringbool(), S3: z.stringbool(), S4: z.stringbool(),
+	CB: z.coerce.boolean(), D: z.coerce.date(), G: z.coerce.bigint(),
+	F: z.string().transform((s) => s === '1'), B: z.coerce.number().optional(),
+};
+const schema = z.object({
+	s1: z.boolean(), s2: z.boolean(), s3: z.boolean(), s4: z.boolean(),
+	cb: z.boolean(), d: z.date(), g: z.bigint(), f: z.boolean(), b: z.number(),
+});`,
+				's1: ${S1:-1}\ns2: ${S2:-y}\ns3: ${S3:-enabled}\ns4: ${S4:-TRUE}\ncb: ${CB:-0}\nd: ${D:-2024-01-01}\ng: ${G:-10}\nf: ${F:-0}\nb: ${B:-123}\n',
+			],
+			[
+				'valibot',
+				`import * as v from 'valibot';
+const env = { F: v.pipe(v.string(), v.transform((s) => s === '1')), B: v.optional(v.pipe(v.string(), v.transform(Number))) };
+const schema = v.object({ f: v.boolean(), b: v.number() });`,
+				'f: ${F:-0}\nb: ${B:-123}\n',
+			],
+			[
+				'arktype',
+				`import { type } from 'arktype';
+const env = { F: type("'0'|'1'").pipe((s) => s === '1'), B: type('string.numeric.parse | undefined') };
+const schema = type({ f: 'boolean', b: 'number' });`,
+				'f: ${F:-0}\nb: ${B:-123}\n',
+			],
+		])('is typed by its %s decoded output, whatever the default text', async (_, decoders, yaml) => {
+			const app = `import { defineConfig } from 'tyfigo';\n${decoders}\nexport default defineConfig({ file: '/project/app.config.yaml', env, schema });\n`;
+			expect(await both(app, yaml)).toEqual({ status: 0, output: [] });
+			// Without a schema, the config is typed by the decoded outputs too, and a default makes an optional output defined.
+			const schemaless = app.replace('env, schema });', 'env });');
+			const read =
+				"import base from './app.config.yaml';\nexport const f: boolean = base.f;\nexport const b: number = base.b;\n";
+			expect(await both(schemaless, yaml, { 'index.ts': read })).toEqual({ status: 0, output: [] });
+		});
+
+		it('is still checked by its decoded output against the contract path', async () => {
+			const app = `import { defineConfig } from 'tyfigo';
 import { z } from 'zod';
 export default defineConfig({
 	file: '/project/app.config.yaml',
-	env: { B: z.stringbool() },
-	schema: z.object({ on: z.boolean() }),
+	env: { B: z.stringbool(), N: z.number() },
+	schema: z.object({ port: z.number(), on: z.boolean() }),
 });
-`,
-				'app.config.yaml': 'on: ${B:-maybe}\n',
-				'index.ts': "import config from './app.config.yaml';\nexport { config };\n",
-			},
-			mappers: [{ package: 'tyfigo', extensions, options: { contracts: { 'app.config.yaml': 'app.ts' } } }],
-			packages: { zod: join(root, 'node_modules/zod') },
+`;
+			const result = await both(app, 'port: ${B:-1}\non: ${N:-123}\n');
+			expect(result).toEqual({
+				status: 2,
+				output: [
+					"app.config.yaml(1,7): error TS1360: Type 'boolean' does not satisfy the expected type 'number'.",
+					"app.config.yaml(2,5): error TS1360: Type 'number' does not satisfy the expected type 'boolean'.",
+					"app.production.config.yaml(1,1): error TS2322: Type 'boolean' is not assignable to type 'number'.",
+					"app.production.config.yaml(2,1): error TS2322: Type 'number' is not assignable to type 'boolean | undefined'.",
+				],
+			});
 		});
-		expect(schema.status).toBe(2);
-		expect(schema.output).toEqual([
-			expect.stringMatching(
-				/^app\.config\.yaml\(1,5\): error TS1360: Type 'string' does not satisfy the expected type 'boolean'/u,
-			),
-		]);
-
-		const schemaless = await typeCheck({
-			files: {
-				'app.ts': `import { defineConfig } from 'tyfigo';
-import { z } from 'zod';
-export default defineConfig({ file: '/project/app.config.yaml', env: { B: z.stringbool() } });
-`,
-				'app.config.yaml': 'on: ${B:-maybe}\n',
-				'index.ts': "import config from './app.config.yaml';\nexport { config };\n",
-			},
-			mappers: [{ package: 'tyfigo', extensions, options: { contracts: { 'app.config.yaml': 'app.ts' } } }],
-			packages: { zod: join(root, 'node_modules/zod') },
-		});
-		expect(schemaless.status).toBe(2);
-		expect(schemaless.output).toEqual([
-			expect.stringMatching(
-				/^app\.config\.yaml\(1,5\): error TS1360: Type 'string' does not satisfy the expected type 'boolean'/u,
-			),
-		]);
 	});
 
 	it('keeps numeric defaults as text when a contracted string field receives them in a layer', async () => {
@@ -787,10 +829,11 @@ export default defineConfig({ file: '/project/app.config.yaml', schema: z.object
 		expect(result).toEqual({ status: 0, output: [] });
 	});
 
-	it('checks a typed default in a non-base layer', async () => {
+	it('checks the default of an undeclared variable in a non-base layer by its kind', async () => {
+		// A declared variable's default is typed by its decoder's output, and `tyfigo check` decodes it.
 		const result = await typeCheck({
 			files: {
-				'app.ts': contract,
+				'app.ts': contract.replace('\tenv: { PORT: z.coerce.number() },\n', ''),
 				'app.config.yaml': 'mode: development\nport: 3000\n',
 				'app.production.config.yaml': 'port: ${PORT:-oops}\n',
 				'index.ts': "import config from './app.production.config.yaml';\nexport { config };\n",

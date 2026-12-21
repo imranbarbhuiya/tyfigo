@@ -55,7 +55,8 @@ Without `--dotenv` and `--process-env`, `check` reads no `.env` file and no envi
 
 - parses every layer, merges them and reports parse, merge and placeholder problems;
 - checks that every placeholder names a variable declared in the contract's `env`;
-- substitutes the defaults of `${NAME:-default}` and decodes them;
+- substitutes the defaults of `${NAME:-default}` and decodes them through the variable's schema, so a default that tsc
+  accepts by its type but the decoder rejects is an `invalid-variable` problem at its line;
 - leaves other placeholders unresolved and counts them as unchecked;
 - when nothing else failed, validates with the schema. The unchecked values are left out of what the schema sees, so a
   transform such as `z.string().transform((url) => new URL(url))` never runs on a `${API_URL}` placeholder, and issues at the
@@ -77,6 +78,14 @@ $ tyfigo check config/app.ts --allow-incomplete    # with port: 3000, exits 0
 config/app.ts [incomplete] The schema threw on the partial config: Invalid URL. It was checked again without api, so issues there may be hidden.
 incomplete config/app.ts (no environment), 1 value unchecked
 Unchecked values come from environment variables without a default. Check them with --dotenv or --process-env.
+```
+
+With `env: { DEBUG: z.stringbool() }`, a default the decoder rejects fails the check at its placeholder:
+
+```txt
+$ tyfigo check config/app.ts    # http.debug: ${DEBUG:-maybe}
+config/app.config.yaml:3:10 [invalid-variable] Environment variable 'DEBUG' is invalid: Invalid option: expected one of "true"|"1"|"yes"|"on"|"y"|"enabled"|"false"|"0"|"no"|"off"|"n"|"disabled"
+fail config/app.ts (no environment): 1 problem
 ```
 
 It needs no secrets and doesn't read `TYFIGO_CONFIG_DIR`, so it checks exactly what is in the repository.

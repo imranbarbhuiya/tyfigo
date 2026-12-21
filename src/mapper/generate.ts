@@ -291,13 +291,15 @@ class Generator {
 	}
 
 	/**
-	 * The type of a string value. With a contract, a whole-value placeholder is its declared variable's decoded output, `never`
-	 * for an undeclared variable (already an error), and {@link placeholderType} when the contract declares no `env`.
+	 * The type of a string value. With a contract, a whole-value placeholder is its declared variable's decoded output (never
+	 * `undefined` or `null` with a default), `never` for an undeclared variable (already an error), and
+	 * {@link placeholderType} when the contract declares no `env`.
 	 */
 	stringType(text: string) {
-		const name = this.contract && wholePlaceholderWithName.exec(text)?.[1];
+		const match = this.contract ? wholePlaceholderWithName.exec(text) : null;
 		const type = this.placeholderType(text);
-		return name ? `EnvValue<${JSON.stringify(name)}, ${type}>` : type;
+		if (!match) return type;
+		return `${match[2] === ':-' ? 'EnvDefault' : 'EnvValue'}<${JSON.stringify(match[1])}, ${type}>`;
 	}
 
 	type(value: unknown, path: Path, indent: string): Writer {
@@ -387,7 +389,7 @@ class Generator {
 					(type, segment) => `At<${type}, ${JSON.stringify(segment)}>`,
 					'Contract',
 				);
-				text = `(undefined as unknown as EnvDefault<${JSON.stringify(name)}, Defaulted<${target}, ${this.placeholderType(value)}>, ${JSON.stringify(match[3] ?? '')}>)`;
+				text = `(undefined as unknown as EnvDefault<${JSON.stringify(name)}, Defaulted<${target}, ${this.placeholderType(value)}>>)`;
 			} else if (match?.[2] === ':-' && !this.contract) {
 				// Without a contract, a layer's placeholder reads as the type of the base value at its path.
 				this.defaulted = true;
@@ -448,21 +450,15 @@ class Generator {
 							(type, segment) => `At<${type}, ${JSON.stringify(segment)}>`,
 							'Contract',
 						);
-						const fallback =
-							whole?.[2] === ':-'
-								? `Defaulted<${target}, ${this.placeholderType(item)}>`
-								: contractBase
-									? this.placeholderType(item)
-									: target;
-						if (whole?.[2] === ':-' && !contractBase) continue;
-						const valueType = whole?.[2] === ':-' ? 'EnvDefault' : 'EnvValue';
-						const valueArguments =
-							valueType === 'EnvDefault'
-								? `${JSON.stringify(name)}, ${fallback}, ${JSON.stringify(whole?.[3] ?? '')}`
-								: `${JSON.stringify(name)}, ${fallback}`;
+						const defaulted = whole?.[2] === ':-';
+						// A layer's default is checked by its value statement.
+						if (defaulted && !contractBase) continue;
+						const valueType = defaulted
+							? `EnvDefault<${JSON.stringify(name)}, Defaulted<${target}, ${this.placeholderType(item)}>>`
+							: `EnvValue<${JSON.stringify(name)}, ${contractBase ? this.placeholderType(item) : target}>`;
 						writer
 							.map(
-								`((undefined as unknown as ${valueType}<${valueArguments}>) satisfies ${target});`,
+								`((undefined as unknown as ${valueType}) satisfies ${target});`,
 								start,
 								end - start,
 								SpanMapKind.Atom,
@@ -615,7 +611,7 @@ const layerModule = (generator: Generator, value: unknown, file: string, base: s
 const contractPrelude = (contract: string, features: ContractFeatures, inferred: Writer | undefined, base?: string) => {
 	const imports = ['ContractInput', 'DeepPartial', 'DeepReadonly'];
 	if (features.names || features.values) imports.unshift('ContractEnvName');
-	if (features.values) imports.splice(1, 0, 'ContractEnvInput', 'ContractEnvOutput');
+	if (features.values) imports.splice(1, 0, 'ContractEnvOutput');
 	const writer = new Writer()
 		.write('import type contract from ')
 		.map(JSON.stringify(contract), 0, 0, SpanMapKind.Atom)
@@ -628,11 +624,11 @@ const contractPrelude = (contract: string, features: ContractFeatures, inferred:
 		writer.write(
 			'type EnvValue<K extends string, Fallback> = string extends ContractEnvName<typeof contract>\n\t? Fallback\n\t: K extends ContractEnvName<typeof contract>\n\t\t? ContractEnvOutput<typeof contract, K>\n\t\t: never;\n',
 		);
-		// oxlint-disable no-template-curly-in-string
+		// A declared variable with a default is always set, so its output is never `undefined` or `null`. Whether the default
+		// decodes is a runtime question that `tyfigo check` answers.
 		writer.write(
-			"type EnvDefault<K extends string, Fallback, D extends string> = string extends ContractEnvName<typeof contract>\n\t? Fallback\n\t: K extends ContractEnvName<typeof contract>\n\t\t? unknown extends ContractEnvInput<typeof contract, K>\n\t\t\t? Fallback\n\t\t\t: [ContractEnvInput<typeof contract, K>] extends [string]\n\t\t\t\t? [ContractEnvOutput<typeof contract, K>] extends [boolean]\n\t\t\t\t\t? D extends 'true' | 'false' | 'yes' | 'no' | 'on' | 'off'\n\t\t\t\t\t\t? ContractEnvOutput<typeof contract, K>\n\t\t\t\t\t\t: ContractEnvInput<typeof contract, K>\n\t\t\t\t\t: [ContractEnvOutput<typeof contract, K>] extends [number]\n\t\t\t\t\t\t? D extends `${number}`\n\t\t\t\t\t\t\t? ContractEnvOutput<typeof contract, K>\n\t\t\t\t\t\t\t: ContractEnvInput<typeof contract, K>\n\t\t\t\t\t\t: ContractEnvOutput<typeof contract, K>\n\t\t\t\t: ContractEnvOutput<typeof contract, K>\n\t\t: never;\n",
+			'type EnvDefault<K extends string, Fallback> = string extends ContractEnvName<typeof contract>\n\t? Fallback\n\t: K extends ContractEnvName<typeof contract>\n\t\t? NonNullable<ContractEnvOutput<typeof contract, K>>\n\t\t: never;\n',
 		);
-		// oxlint-enable no-template-curly-in-string
 		writer.write('type Defaulted<T, D> = string extends T ? string : D;\n');
 	}
 	// An optional section's input is `Section | undefined`. Only its object members have keys: keeping `unknown` for the

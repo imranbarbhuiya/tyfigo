@@ -80,7 +80,8 @@ For a file whose base has a contract, the mapper imports the contract's types (n
   are errors at their line;
 - types a whole-value placeholder `${PORT}` as the output of `PORT`'s schema in `env`, and checks it against the input type at
   its path;
-- checks a declared variable's default against the decoder input, while keeping the decoded output type for the placeholder;
+- types a declared variable's placeholder with a default as the decoded output without `undefined` or `null`, and checks that
+  type at its path. Whether the default text decodes is checked by [`tyfigo check`](/docs/cli#structural-mode), not tsc;
 - checks every placeholder name against the contract's `env`;
 - types the default export of the config file as the schema's input, deep-readonly.
 

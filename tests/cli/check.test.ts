@@ -89,6 +89,52 @@ port: z.number(),
 		'config/app.config.yaml': `api:\n  url: \${API_URL}\nport: ${port}\n`,
 	});
 
+/**
+ * A project whose declared variables all have decoders that accept more than the default's literal type suggests.
+ */
+const defaultsProject = (yaml: string, production = '') =>
+	makeProject({
+		'package.json': '{ "type": "module" }',
+		'config/app.ts': `import { defineConfig } from '${imports.tyfigo}';
+import { z } from '${imports.zod}';
+import * as v from '${imports.valibot}';
+import { type } from '${imports.arktype}';
+export default defineConfig({
+file: new URL('./app.config.yaml', import.meta.url),
+environments: ['production'],
+env: {
+	S1: z.stringbool(), S2: z.stringbool(), S3: z.stringbool(), S4: z.stringbool(),
+	CB: z.coerce.boolean(), D: z.coerce.date(), G: z.coerce.bigint(),
+	F: z.string().transform((s) => s === '1'), B: z.coerce.number().optional(),
+	VF: v.pipe(v.string(), v.transform((s) => s === '1')), AF: type("'0'|'1'").pipe((s) => s === '1'),
+	AB: type('string.numeric.parse | undefined'), N: z.number(),
+},
+schema: z.object({
+	s1: z.literal(true), s2: z.literal(true), s3: z.literal(true), s4: z.literal(true),
+	cb: z.boolean(), d: z.date(), g: z.literal(10n), f: z.literal(false), b: z.literal(123),
+	vf: z.literal(false), af: z.literal(false), ab: z.literal(123), n: z.number().optional(),
+}),
+});
+`,
+		'config/app.config.yaml': yaml,
+		'config/app.production.config.yaml': production,
+	});
+const validDefaults = [
+	's1: ${S1:-1}',
+	's2: ${S2:-y}',
+	's3: ${S3:-enabled}',
+	's4: ${S4:-TRUE}',
+	'cb: ${CB:-0}',
+	'd: ${D:-2024-01-01}',
+	'g: ${G:-10}',
+	'f: ${F:-0}',
+	'b: ${B:-123}',
+	'vf: ${VF:-0}',
+	'af: ${AF:-0}',
+	'ab: ${AB:-123}',
+	'',
+].join('\n');
+
 describe('tyfigo check, structural', () => {
 	it('checks every declared environment without reading .env files or the environment', async () => {
 		const root = await makeProject(fixture);
@@ -261,6 +307,28 @@ export default defineConfig({ file: new URL('./app.config.yaml', import.meta.url
 			/^config\/app\.config\.yaml:4:9 \[invalid-variable\] Environment variable 'PORT' is invalid: /mu,
 		);
 		expect(result.status).toBe(1);
+	});
+
+	describe('a declared variable default', () => {
+		it('is ok when it decodes', async () => {
+			const result = tyfigo(['check', 'config/app.ts'], await defaultsProject(validDefaults, validDefaults));
+			expect(result.stdout).toBe('ok   config/app.ts (production)\n');
+			expect(result.status).toBe(0);
+		});
+
+		it('is reported at its line, in the base file and in a layer, when it does not decode', async () => {
+			const root = await defaultsProject(validDefaults.replace('${S1:-1}', '${S1:-maybe}'), 'n: ${N:-123}\n');
+			const result = tyfigo(['check', 'config/app.ts'], root);
+			expect(result.stdout).toBe(
+				[
+					`config/app.config.yaml:1:5 [invalid-variable] Environment variable 'S1' is invalid: Invalid option: expected one of "true"|"1"|"yes"|"on"|"y"|"enabled"|"false"|"0"|"no"|"off"|"n"|"disabled"`,
+					"config/app.production.config.yaml:1:4 [invalid-variable] Environment variable 'N' is invalid: Invalid input: expected number, received string",
+					'fail config/app.ts (production): 2 problems',
+					'',
+				].join('\n'),
+			);
+			expect(result.status).toBe(1);
+		});
 	});
 
 	it('prints JSON', async () => {

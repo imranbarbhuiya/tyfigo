@@ -34,10 +34,6 @@ type EnvOutputs<Env> = Env extends EnvSchemas
 	? { readonly [K in keyof Env & string]: SchemaOutput<Env[K]> }
 	: Readonly<Record<string, string>>;
 
-type EnvInputs<Env> = Env extends EnvSchemas
-	? { readonly [K in keyof Env & string]: SchemaInput<Env[K]> }
-	: Readonly<Record<string, string>>;
-
 export interface ContractDefinition<
 	Schema extends ConfigSchema | undefined = undefined,
 	Env extends EnvSchemas | undefined = undefined,
@@ -122,17 +118,11 @@ export interface TyfigoContract<
 		readonly input: InputOf<Schema>;
 		readonly output: OutputOf<Schema>;
 		readonly env: EnvOutputs<Env>;
-		readonly envInput: EnvInputs<Env>;
 	};
 }
 
 interface AnyContract {
-	readonly '~types'?: {
-		readonly input: unknown;
-		readonly output: unknown;
-		readonly env: object;
-		readonly envInput: object;
-	};
+	readonly '~types'?: { readonly input: unknown; readonly output: unknown; readonly env: object };
 }
 
 type ContractTypes<C extends AnyContract> = NonNullable<C['~types']>;
@@ -157,8 +147,3 @@ export type ContractEnvName<C extends AnyContract> = keyof ContractTypes<C>['env
  * What a whole-value placeholder of `K` decodes to, or `string` without `env`.
  */
 export type ContractEnvOutput<C extends AnyContract, K extends ContractEnvName<C>> = ContractTypes<C>['env'][K];
-
-/**
- * What a whole-value placeholder's default is checked against, or `string` without `env`.
- */
-export type ContractEnvInput<C extends AnyContract, K extends ContractEnvName<C>> = ContractTypes<C>['envInput'][K];

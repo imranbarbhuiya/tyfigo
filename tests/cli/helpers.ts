@@ -12,6 +12,8 @@ const cli = fileURLToPath(new URL('../../src/cli.ts', import.meta.url));
 export const imports = {
 	tyfigo: new URL('../../src/index.ts', import.meta.url).href,
 	zod: import.meta.resolve('zod'),
+	valibot: import.meta.resolve('valibot'),
+	arktype: import.meta.resolve('arktype'),
 };
 
 export interface CliResult {
