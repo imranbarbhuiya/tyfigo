@@ -312,7 +312,10 @@ describe('raw layers', () => {
 		expect(result.problems).toEqual([]);
 		expect(result.value).toEqual({ name: 'qa' });
 		const missing = resolveConfig(file, { env: { TYFIGO_CONFIG_DIR: join(root, 'secret-sentinel') } });
-		expect(missing.problems.map((p) => p.code)).toContain('config-dir-not-found');
+		expect(missing.problems.map((p) => p.code)).toEqual(['config-dir-not-found', 'file-not-found']);
+		expect(missing.problems[1]?.message).toBe(
+			`Cannot find ${file}, or app.config.yaml in the mounted config directory`,
+		);
 		expect(formatProblems(missing.problems)).not.toContain('secret-sentinel');
 	});
 

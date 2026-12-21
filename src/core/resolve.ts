@@ -79,11 +79,11 @@ export interface MergedConfig extends Omit<ResolvedConfig, 'redact'> {
 
 /**
  * A bundled contract resolves `new URL('./app.config.yaml', import.meta.url)` next to the bundle, so the message names the
- * paths it tried and how to supply the file.
+ * path it tried and how to supply the file. The mounted directory may come from the environment, so it stays out.
  */
 const missingBase = (file: string, dir: string | undefined) =>
 	dir
-		? `Cannot find ${file} or ${resolve(dir, basename(file))}`
+		? `Cannot find ${file}, or ${basename(file)} in the mounted config directory`
 		: `Cannot find ${file}. Copy the config files there, for example next to a bundled app, or set TYFIGO_CONFIG_DIR to the directory that has ${basename(file)}.`;
 
 const overrideLayer = (overrides: Readonly<Record<string, unknown>>, problems: Problem[]): MergeLayer => {
