@@ -86,11 +86,17 @@ describe('defineConfig', () => {
 		const contract = defineConfig({
 			file: join(root, 'config/app.config.yaml'),
 			env,
-			schema: z.unknown().transform(() => Object.freeze({ server: { port: 1 }, tags: [{ name: 'a' }] })),
+			schema: z.unknown().transform(() => {
+				const value = { server: { port: 1 }, tags: [{ name: 'a' }], [Symbol.for('extra')]: { a: 1 } };
+				Object.defineProperty(value, 'hidden', { value: { a: 1 }, enumerable: false });
+				return Object.freeze(value);
+			}),
 		});
 		const config = contract.loadSync({ environment: 'production', env: { PORT: '8080' }, envFiles: false });
 		expect(Object.isFrozen(config.server)).toBe(true);
 		expect(Object.isFrozen(config.tags[0])).toBe(true);
+		expect(Object.isFrozen((config as Record<symbol, unknown>)[Symbol.for('extra')])).toBe(true);
+		expect(Object.isFrozen((config as unknown as { hidden: unknown }).hidden)).toBe(true);
 	});
 
 	it('accepts a file URL and rejects a relative path', async () => {

@@ -33,13 +33,17 @@ export class ConfigModuleError extends Error {
 export type ConfigModuleOptions = ResolveOptions;
 
 /**
- * Goes on through an object that is already frozen, which a schema transform can return with mutable objects inside it.
+ * Goes on through an object that is already frozen, which a schema transform can return with mutable objects inside it, and
+ * through symbol and non-enumerable properties. Getters aren't called.
  */
 const freezeAll = (value: unknown, seen: WeakSet<object>) => {
 	if (!(Array.isArray(value) || isPlainObject(value)) || seen.has(value)) return;
 	seen.add(value);
 	Object.freeze(value);
-	for (const item of Object.values(value)) freezeAll(item, seen);
+	for (const key of Reflect.ownKeys(value)) {
+		const descriptor = Object.getOwnPropertyDescriptor(value, key);
+		if (descriptor && 'value' in descriptor) freezeAll(descriptor.value, seen);
+	}
 };
 
 /**
