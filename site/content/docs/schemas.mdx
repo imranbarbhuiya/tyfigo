@@ -177,4 +177,5 @@ A plain `Error` subclass, thrown by `loadConfig`, `loadEnv` and a contract's `lo
 
 Issue messages go through the [redaction policy](/docs/errors#redaction): environment values of 8 or more characters are
 replaced by `[redacted]` anywhere, values of 4 to 7 characters where they are a whole token, and values of 3 or fewer
-characters, booleans and plain integers stay readable, so `WORKERS=x` leaves `expected` alone.
+characters, booleans and plain integers of up to 7 characters stay readable, so `WORKERS=x` leaves `expected` alone. An
+integer of 8 or more characters is redacted like any other long value.
