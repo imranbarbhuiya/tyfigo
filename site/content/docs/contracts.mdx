@@ -1,0 +1,158 @@
+---
+title: Contracts
+description: Declare a config's base file, environments, environment variables and schema with defineConfig, then load it.
+icon: FileCheck
+---
+
+A contract is a TypeScript file whose default export is `defineConfig(...)`. The app loads the config through it,
+[`tyfigo check`](/docs/cli) checks every environment with it, and the [content mapper](/docs/type-checking) types the config
+files against it.
+
+```ts title="config/app.ts"
+import { defineConfig } from 'tyfigo';
+import { z } from 'zod';
+
+export default defineConfig({
+	file: new URL('./app.config.yaml', import.meta.url),
+	environments: ['development', 'test', 'staging', 'production'],
+	env: {
+		PORT: z.coerce.number().int(),
+		DATABASE_URL: z.url(),
+		SENTRY_DSN: z.string(),
+	},
+	schema: z.object({
+		server: z.object({ host: z.string(), port: z.number().int().min(1).max(65_535) }),
+		database: z.object({ url: z.string(), pool: z.object({ max: z.number().int().positive() }) }),
+		sentry: z.object({ dsn: z.string() }).optional(),
+	}),
+});
+```
+
+## defineConfig
+
+| Field          | Required | Meaning                                                                                                                                                                          |
+| -------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `file`         | Yes      | The packaged base config file, as a URL (`new URL('./app.config.yaml', import.meta.url)`) or an absolute path. A relative path is a `TypeError`.                                 |
+| `environments` | No       | Every environment the config supports. Any other environment is an `unknown-environment` problem, and `tyfigo check` checks each of them.                                        |
+| `env`          | No       | One schema per environment variable. When set, a placeholder naming any other variable is an `unknown-variable` problem, and a whole-value placeholder is decoded by its schema. |
+| `schema`       | No       | Validates the merged config. With a schema, layers may add keys and change types. Without one, they can't.                                                                       |
+
+Schemas can be any [Standard Schema](https://standardschema.dev) (Zod, Valibot, ArkType, …) or an Effect Schema that needs no
+services. Effect Schemas need the optional `effect` peer dependency.
+
+## load and loadSync
+
+```ts title="src/main.ts"
+import contract from '../config/app.ts';
+
+const config = await contract.load();
+```
+
+`load(options?)` returns a promise and allows schemas that validate asynchronously. `loadSync(options?)` returns the config
+directly and throws a `TypeError` when a schema validates asynchronously. Both:
+
+1. Pick the environment: the `environment` option, then `APP_ENV`, then `NODE_ENV`.
+2. Merge the layers: the base file, `app.<env>.config.yaml`, the local files when they apply, the
+   [mounted directory](/docs/deploy), then `overrides`.
+3. Resolve placeholders on the merged value from `.env` files and the environment, and decode the declared variables.
+4. Validate with `schema`, and return the result deep-frozen. Without a schema, they return the merged value.
+
+| Option        | Default                    | Meaning                                                                                              |
+| ------------- | -------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `environment` | `APP_ENV`, then `NODE_ENV` | The environment name                                                                                 |
+| `env`         | a copy of `process.env`    | The environment variables. When given, `process.env` is not read. tyfigo never writes `process.env`. |
+| `envFiles`    | `true`                     | Set to `false` to read no `.env` file                                                                |
+| `local`       | see below                  | Force the local layers on or off                                                                     |
+| `dir`         | `TYFIGO_CONFIG_DIR`        | The [mounted config directory](/docs/deploy)                                                         |
+| `overrides`   |                            | A deep-partial config, applied after every layer and before placeholders resolve                     |
+
+By default, the local layers (`app.local.config.yaml`, `app.<env>.local.config.yaml`) apply only when the environment is
+`development` or unset and the `CI` variable is unset or empty. See [Config files](/docs/config-files#local-layers).
+
+`overrides` is typed as a deep partial of the schema's input, so a test can change one value:
+
+```ts title="src/server.test.ts"
+const config = await contract.load({
+	environment: 'test',
+	env: { DATABASE_URL: 'postgres://localhost/test' },
+	envFiles: false,
+	overrides: { server: { port: 4000 } },
+});
+```
+
+### Errors
+
+- Problems in the files or the environment throw a `ConfigModuleError` with every problem, each with `file`, `line`,
+  `column`, `message` and `code`.
+- Schema issues throw a `ConfigValidationError` with every issue and the `file:line:column` the value came from.
+
+See [Errors](/docs/errors). No message contains a value from an environment variable or a `.env` file.
+
+## Environment variables
+
+`env` declares the variables the config may use, each with a schema that decodes the variable's string.
+
+A value that is exactly one placeholder of a declared variable (`${PORT}`, `${PORT:-3000}` or `${PORT:?message}`) is decoded
+by that variable's schema, and the output becomes the value. With `PORT: z.coerce.number().int()`, `port: ${PORT}` is a number.
+For `${PORT:-3000}` with `PORT` unset or empty, the default `'3000'` is decoded.
+
+- A placeholder inside a longer string (`url: http://localhost:${PORT}`) is substituted as text and stays a string.
+- A placeholder of a variable that is not in `env` is an `unknown-variable` problem.
+- A value the schema rejects is an `invalid-variable` problem at the placeholder.
+- A placeholder that survives the merge and has no value and no default is a `missing-variable` problem, even when the
+  variable's schema accepts `undefined`. Give it a default (`${SENTRY_DSN:-}`) when the variable may be unset.
+- Variables declared in `env` but not used by the merged config are not validated.
+
+Without `env`, placeholders follow the [inferred typing rules](/docs/placeholders#whole-values-are-typed-without-a-contract).
+
+## Strict and lenient merge
+
+- **Without a schema**, the merge is strict: a layer can only override keys the base file has, with a value of the same kind.
+  Anything else is an `unknown-key` or `type-mismatch` problem.
+- **With a schema**, the merge is lenient: layers may add keys and change kinds, and the schema decides what is valid. An
+  optional section can live only in the environment files that need it.
+
+## Where a value came from
+
+The loaded object carries a `ConfigSource` that tells you which file set a value:
+
+```ts
+import { getConfigSource } from 'tyfigo/runtime';
+
+const source = getConfigSource(config);
+source?.layers; // the files that were merged, in order
+source?.envFiles; // the .env files that were read
+source?.position(['server', 'port']); // { file, line, column }
+```
+
+From the command line, [`tyfigo explain server.port`](/docs/cli#tyfigo-explain) prints the same.
+
+## Types
+
+`tyfigo` exports the types a contract uses:
+
+| Type                       | Meaning                                                                     |
+| -------------------------- | --------------------------------------------------------------------------- |
+| `TyfigoContract<S, E>`     | What `defineConfig` returns                                                 |
+| `ContractDefinition<S, E>` | What `defineConfig` takes                                                   |
+| `ContractLoadOptions<I>`   | The options of `load` and `loadSync`                                        |
+| `ContractInput<C>`         | The schema's input type, or `unknown` without a schema                      |
+| `ContractOutput<C>`        | What `load` returns: the schema's output, deep-readonly                     |
+| `ContractEnvName<C>`       | The declared variable names, or `string` without `env`                      |
+| `ContractEnvOutput<C, K>`  | What a whole-value placeholder of `K` decodes to, or `string` without `env` |
+| `DeepPartial<T>`           | The type of `overrides`                                                     |
+| `DeepReadonly<T>`          | A type made readonly all the way down                                       |
+| `EnvSchemas`               | A record of schemas, one per environment variable                           |
+
+```ts
+import type { ContractOutput } from 'tyfigo';
+
+import type contract from '../config/app.ts';
+
+export type AppConfig = ContractOutput<typeof contract>;
+```
+
+## Browsers
+
+Contracts read files and the environment, so `defineConfig` is not exported to browser builds. In client code, import a
+config file without placeholders directly. See [Browser builds](/docs/browser-builds).

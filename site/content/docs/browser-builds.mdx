@@ -30,7 +30,8 @@ A literal `$${` is allowed.
 | Rollup                   | Always, unless you pass `target: 'server'` |
 | `Bun.build`              | `target: 'browser'`                        |
 
-Every plugin takes `target: 'browser' | 'server'` to override the detected one (except Next.js, which decides per layer).
+Every plugin takes `target: 'browser' | 'server'` to override the detected one (except Next.js, which decides per layer), and
+`environment`, `local`, `dir`, `envFiles` and `runtime`.
 
 ## Split client and server config
 
@@ -58,34 +59,39 @@ production values of `app.config.yaml` and nothing from `.env`.
 
 ## Server bundles
 
-Build once and deploy the same bundle to every environment. A server bundle inlines the text of every layer file that exists
-when it builds: the base file, every environment file (`app.<env>.config.*`), and the local files (`app.local.config.*`,
-`app.<env>.local.config.*`). When the server starts, it picks the layers by `NODE_ENV`:
+Build once and deploy the same bundle to every environment. A server bundle inlines the text of the packaged layer files that
+exist when it builds: the base file and every environment file (`app.<env>.config.*`). It never inlines local files
+(`app.local.config.*`, `app.<env>.local.config.*`), so a developer's overrides can't ship. When the server starts, it picks the
+layers by `APP_ENV`, then `NODE_ENV`:
 
 ```txt
 config/app.config.yaml              always
-config/app.staging.config.yaml      NODE_ENV=staging
-config/app.production.config.yaml   NODE_ENV=production
-app.local.config.yaml               always
+config/app.staging.config.yaml      APP_ENV=staging
+config/app.production.config.yaml   APP_ENV=production (or NODE_ENV=production without APP_ENV)
 ```
 
 So a bundle promoted from staging to production uses `app.production.config.yaml` there. With no environment file for the
-`NODE_ENV` it runs under, it uses the base and local files only. The bundler's mode and `NODE_ENV` at build time don't matter.
+environment it runs in, it uses the base file only. The bundler's mode and the environment at build time don't matter.
 
 Pass `environment` to the plugin to fix it instead. The bundle then inlines only that environment's files and ignores
-`NODE_ENV` when it starts:
+`APP_ENV` and `NODE_ENV` when it starts:
 
 ```ts
 tyfigo({ environment: 'production' });
 ```
 
-When the server starts, the bundle also resolves placeholders from the environment of the process and the `.env` files in its
-working directory: `.env`, `.env.local`, `.env.<env>` and `.env.<env>.local`. A missing variable, or one that doesn't read as
-its placeholder's type, is not a build error; it fails when the server starts. Paths of the build machine are not baked in.
+When the server starts, the bundle also:
+
+- applies the [mounted directory](/docs/deploy) from `TYFIGO_CONFIG_DIR`;
+- resolves placeholders from the environment of the process and the `.env` files in its working directory: `.env`,
+  `.env.<env>`, `.env.local` (not in `test`) and `.env.<env>.local`.
+
+A missing variable, or one that doesn't read as its placeholder's type, is not a build error; it fails when the server starts.
+Paths of the build machine are not baked in.
 
 Every environment file is checked when the bundle builds, so a bad `app.staging.config.yaml` fails a build you meant for
 production. In watch mode, editing any of the inlined files rebuilds the bundle. A new environment file is picked up by the
-next build. Rollup and webpack also rebuild when the file for the build's `NODE_ENV` is created.
+next build.
 
 ## Node.js-only exports
 
@@ -96,5 +102,9 @@ next build. Rollup and webpack also rebuild when the file for the build's `NODE_
 /srv/app/src/client.ts:1:1 - loadEnv from 'tyfigo' reads files and environment variables with Node.js, so it cannot run in a browser bundle. Call it in server code, or set the tyfigo plugin's target option to 'server' if this bundle runs on a server.
 ```
 
-Next.js with Turbopack reports it as an export that `tyfigo` doesn't have. `loadConfig` and `configProvider` work in the browser. Bundlers that resolve the `browser` export condition get entries of
-`tyfigo` and `tyfigo/effect` without the Node.js-only exports, so a client bundle carries no Node.js code.
+Next.js with Turbopack reports it as an export that `tyfigo` doesn't have. `loadConfig` and `configProvider` work in the
+browser. Bundlers that resolve the `browser` export condition get entries of `tyfigo` and `tyfigo/effect` without the
+Node.js-only exports, so a client bundle carries no Node.js code.
+
+[Contracts](/docs/contracts) read files and the environment, so the browser entry of `tyfigo` doesn't export `defineConfig`.
+Load a contract in server code, and import a config file without placeholders directly in client code.

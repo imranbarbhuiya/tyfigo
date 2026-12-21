@@ -1,93 +1,41 @@
 ---
 title: Getting started
-description: Install tyfigo, register the content mapper and import your first config file.
+description: Create a contract, check every environment and load the config in five minutes.
 icon: Rocket
 ---
 
 ## Install
 
-tyfigo needs TypeScript 7.1, the first release with content mappers.
+tyfigo needs Node 24 or later, or Bun.
 
 ```bash
 npm i tyfigo
-npm i -D typescript@7.1.0-beta
 ```
 
-tyfigo is a run-time dependency: the module a config import turns into reads `.env` files and the environment when your app
-starts.
+tyfigo is a run-time dependency: it reads the config files, `.env` files and the environment when your app starts.
 
-## Register the content mapper
+## Create a contract
 
-Add tyfigo to `contentMappers` in `tsconfig.json`, with every suffix you want it to own, and include the folder your config
-files live in:
-
-```jsonc title="tsconfig.json"
-{
-	"compilerOptions": {
-		"module": "nodenext",
-		"strict": true,
-		"noEmit": true,
-		"allowImportingTsExtensions": true,
-		"skipLibCheck": true,
-		"types": ["node"],
-	},
-	"contentMappers": [
-		{
-			"package": "tyfigo",
-			"extensions": [
-				".config.yaml",
-				".config.yml",
-				".config.toml",
-				".config.jsonc",
-				".config.json5",
-				".config.ini",
-				".config.properties",
-				".config.xml",
-			],
-		},
-	],
-	"include": ["src", "config"],
-}
+```bash
+npx tyfigo init
 ```
-
-Keep this list as it is unless you keep config files in a `.config/` folder (`.config/app.yaml`). That layout needs the plain
-extensions too (`.yaml`, `.toml`, …), which makes tyfigo the owner of every file with them; see
-[A `.config` directory](/docs/config-files#a-config-directory) before you add them.
-
-Including `config` makes tsc check environment and local files even when no code imports them directly. TypeScript 7 defaults
-`types` to `[]`, so list `node` (or `bun`) yourself. `skipLibCheck` keeps tsc from checking the bundler types that the
-plugin declarations reference, which you only have installed for the bundler you use.
-
-## Type-check with `--runExternalCode`
-
-`tsc` runs content mappers only when you pass `--runExternalCode`:
-
-```json title="package.json"
-{
-	"scripts": {
-		"typecheck": "tsc --noEmit --runExternalCode"
-	}
-}
-```
-
-Without the flag, tsc can't resolve config imports:
 
 ```txt
-src/main.ts(1,20): error TS2307: Cannot find module '../config/app.config.yaml' or its corresponding type declarations.
-tsconfig.json(10,2): error TS18068: Content mappers require the '--runExternalCode' command line flag to be enabled.
+created config/app.ts
+created config/app.config.yaml
+created config/app.production.config.yaml
 ```
 
-## Write a config file
+`init` takes `--format yaml|toml|jsonc` and `--dir <path>` (default `config`), and refuses to overwrite existing files. Edit
+the files it wrote:
 
 ```yaml title="config/app.config.yaml"
-name: tyfigo-node-example
 server:
   host: localhost
   port: ${PORT:-3000}
 database:
   url: ${DATABASE_URL}
   pool:
-    min: 1
     max: 5
 features: [search]
 ```
@@ -101,54 +49,106 @@ database:
 features: [search, billing]
 ```
 
-```dotenv title=".env"
-DATABASE_URL=postgres://localhost:5432/app
-PORT=8080
+The contract names the base file and, optionally, the environments, the environment variables and a schema. Use any
+Standard Schema library or Effect Schema:
+
+```ts title="config/app.ts"
+import { defineConfig } from 'tyfigo';
+import { z } from 'zod';
+
+export default defineConfig({
+	file: new URL('./app.config.yaml', import.meta.url),
+	environments: ['development', 'test', 'production'],
+	env: {
+		PORT: z.coerce.number().int().positive(),
+		DATABASE_URL: z.url(),
+	},
+	schema: z.object({
+		server: z.object({ host: z.string(), port: z.number().int().positive() }),
+		database: z.object({ url: z.string(), pool: z.object({ max: z.number().int().positive() }) }),
+		features: z.array(z.string()),
+	}),
+});
 ```
 
-## Import it
+See [Contracts](/docs/contracts) for every field.
 
-```ts title="src/main.ts"
-import config from '../config/app.config.yaml';
-
-console.log(config.server.port);
-```
-
-The type of `config` comes from `app.config.yaml`:
-
-```ts
-// const config: {
-//   readonly name: string;
-//   readonly server: { readonly host: string; readonly port: number };
-//   readonly database: { readonly url: string; readonly pool: { readonly min: number; readonly max: number } };
-//   readonly features: readonly string[];
-// }
-```
-
-## Run it
-
-Load tyfigo where your code runs so the import works at run time too. On Node 24:
+## Check every environment
 
 ```bash
-NODE_ENV=production node --import tyfigo/register src/main.ts
+npx tyfigo check config/app.ts
 ```
 
-With `NODE_ENV=production` the value is `{ name: 'tyfigo-node-example', server: { host: '0.0.0.0', port: 8080 }, … }`. For other
-runtimes and bundlers, see [Node](/docs/runtimes/node), [Bun](/docs/runtimes/bun), [Vite](/docs/bundlers/vite) and the rest of
-the sidebar.
+```txt
+ok   config/app.ts (development), 1 value unchecked
+ok   config/app.ts (test), 1 value unchecked
+ok   config/app.ts (production), 1 value unchecked
+Unchecked values come from environment variables without a default. Check them with --dotenv or --process-env.
+```
 
-## Editor support
+Without `--dotenv` or `--process-env`, `check` is structural: it reads no `.env` file and no environment variable, so it is
+safe in any CI job. `${PORT:-3000}` uses its default, and `${DATABASE_URL}` stays unchecked. Add a `.env` file and check the
+resolved values too:
 
-Content mappers run in the TypeScript 7 language server. In VS Code or Cursor, install the **TypeScript (Native Preview)**
-extension (`TypeScriptTeam.native-preview`) and point it at your project's TypeScript, since the extension may bundle an older
-version:
+```dotenv title=".env"
+DATABASE_URL=postgres://localhost:5432/app
+```
 
-```jsonc title=".vscode/settings.json"
+```bash
+npx tyfigo check config/app.ts --dotenv .env
+```
+
+Add `tyfigo check` to CI. It exits 1 when it finds a problem. See [CLI](/docs/cli).
+
+## Load it
+
+```ts title="src/main.ts"
+import contract from '../config/app.ts';
+
+const config = await contract.load();
+
+console.log(config.server.port); // number
+```
+
+```bash
+NODE_ENV=production node src/main.ts
+```
+
+`load()` picks the environment from `APP_ENV`, then `NODE_ENV`, merges the layers, resolves placeholders from `.env` files and
+the environment, validates the result and returns it deep-frozen. With `NODE_ENV=production` and the `.env` above, the value is
+`{ server: { host: '0.0.0.0', port: 3000 }, database: { url: 'postgres://localhost:5432/app', pool: { max: 20 } }, features: ['search', 'billing'] }`.
+
+Problems throw a `ConfigModuleError` that lists every one of them; schema issues throw a `ConfigValidationError`. See
+[Errors](/docs/errors).
+
+## Optional: type checking in the config files
+
+With TypeScript 7.1, tyfigo's content mapper types config files and checks every layer against the contract inside `tsc` and
+your editor:
+
+```bash
+npm i -D typescript@^7.1.2
+```
+
+```jsonc title="tsconfig.json"
 {
-	"js/ts.experimental.useTsgo": true,
-	"js/ts.tsdk.path": "./node_modules/typescript",
+	"compilerOptions": {
+		"module": "nodenext",
+		"strict": true,
+		"noEmit": true,
+		"allowImportingTsExtensions": true,
+		"skipLibCheck": true,
+		"types": ["node"],
+	},
+	"contentMappers": [
+		{ "package": "tyfigo", "options": { "contracts": { "config/app.config.yaml": "config/app.ts" } } },
+	],
+	"include": ["src", "config"],
 }
 ```
 
-Editors run content mappers only in a trusted workspace. Trust the workspace, and allow the extension to use the workspace
-version of TypeScript when it asks. Hover, go to definition and errors then work across the config file and your code.
+```bash
+npx tsc --noEmit --runExternalCode
+```
+
+See [Type checking](/docs/type-checking) and [Editor setup](/docs/editor-setup).

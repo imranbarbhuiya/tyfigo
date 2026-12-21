@@ -1,0 +1,165 @@
+---
+title: CLI
+description: tyfigo check, explain, env example and init.
+icon: Terminal
+---
+
+The `tyfigo` command comes with the package. Run it with `npx tyfigo`, `bunx tyfigo` or from a `package.json` script.
+
+```txt
+tyfigo check [contract...]       Check every environment of each contract
+tyfigo explain <path> [contract...]  Show which file sets a value, and what it overrides
+tyfigo env example [contract...] Print a NAME= line for every declared environment variable
+tyfigo init                      Create a contract and config files
+```
+
+`tyfigo --help` prints every option.
+
+## Finding contracts
+
+Each command takes contract paths. Without them, it reads the contracts listed in `./tsconfig.json` under
+`contentMappers[].options.contracts`, the same entry the [content mapper](/docs/type-checking#contracts) uses:
+
+```jsonc title="tsconfig.json"
+{
+	"contentMappers": [
+		{ "package": "tyfigo", "options": { "contracts": { "config/app.config.yaml": "config/app.ts" } } },
+	],
+}
+```
+
+Paths are relative to the tsconfig. With no paths and no contracts in `tsconfig.json`, the command exits with code 2.
+
+Contracts are loaded with a dynamic `import()`. Node 24 strips TypeScript types natively, and Bun runs TypeScript too.
+
+## tyfigo check
+
+```bash
+tyfigo check [contract...] [--env <name>]... [--dotenv <path>]... [--process-env] [--format text|json]
+```
+
+`check` loads each contract and checks every environment in its `environments`, or only the ones given with `--env`
+(repeatable). A contract without `environments` is checked once, with no environment. Local layers are never read.
+
+### Structural mode
+
+Without `--dotenv` and `--process-env`, `check` reads no `.env` file and no environment variable. It:
+
+- parses every layer, merges them and reports parse, merge and placeholder problems;
+- checks that every placeholder names a variable declared in the contract's `env`;
+- substitutes the defaults of `${NAME:-default}` and decodes them;
+- leaves other placeholders unresolved and counts them as unchecked;
+- when nothing else failed, validates with the schema, skipping issues at the unchecked paths.
+
+It needs no secrets and doesn't read `TYFIGO_CONFIG_DIR`, so it checks exactly what is in the repository.
+
+```txt
+$ tyfigo check
+ok   config/app.ts (development), 1 value unchecked
+ok   config/app.ts (test), 1 value unchecked
+config/app.production.config.yaml:5:10 [schema] database.pool.max: Invalid input: expected number, received string
+fail config/app.ts (production): 1 problem, 1 value unchecked
+Unchecked values come from environment variables without a default. Check them with --dotenv or --process-env.
+```
+
+### Resolved mode
+
+`--dotenv <path>` (repeatable, later files win) and `--process-env` resolve every placeholder from exactly those sources, and
+validate the result fully. The process environment wins over the files. No other `.env` file is read. If those sources set
+`TYFIGO_CONFIG_DIR`, the [mounted directory](/docs/deploy) is applied too.
+
+```bash
+tyfigo check --env production --dotenv .env.production.example
+APP_ENV=production tyfigo check --env production --process-env
+```
+
+```txt
+config/app.production.config.yaml:3:9 [invalid-variable] Environment variable 'PORT' is invalid: Invalid input: expected number, received NaN
+fail config/app.ts (production): 1 problem
+```
+
+Values are never printed. A schema message that would contain a substituted value shows `[redacted]` instead.
+
+### Output
+
+Each problem is one line, `file:line:column [code] message`, followed by one summary line per contract and environment. The
+code is a [problem code](/docs/errors#problem-codes), `schema` for a schema issue, or `error` when a contract throws.
+
+`--format json` prints one report:
+
+```json
+{
+	"mode": "structural",
+	"ok": false,
+	"results": [
+		{
+			"contract": "config/app.ts",
+			"environment": "production",
+			"unchecked": 1,
+			"diagnostics": [
+				{
+					"file": "config/app.production.config.yaml",
+					"line": 5,
+					"column": 10,
+					"code": "schema",
+					"message": "database.pool.max: Invalid input: expected number, received string"
+				}
+			]
+		}
+	]
+}
+```
+
+### Exit codes
+
+| Code | Meaning                                                            |
+| ---- | ------------------------------------------------------------------ |
+| `0`  | No problems                                                        |
+| `1`  | Problems found, or a command failed                                |
+| `2`  | Usage error: an unknown command or option, or no contract to check |
+
+## tyfigo explain
+
+```bash
+tyfigo explain <path> [contract...] [--env <name>] [--show-values]
+```
+
+Prints the file and line that set a value, the earlier layers it overrides, and whether it comes from a literal, an
+environment variable or a placeholder default. The path is a dot path such as `server.port` or `features[0]`. The environment
+defaults to `APP_ENV`, then `NODE_ENV`. `explain` reads `.env` files and the environment to tell a variable from a default.
+
+```txt
+$ tyfigo explain server.host --env production
+server.host in config/app.ts (production)
+  set by       config/app.production.config.yaml:2
+  overrides    config/app.config.yaml:2
+  from         literal value
+```
+
+An object prints every file it is merged from. `--show-values` adds the resolved value, with every string from an environment
+variable shown as `[redacted]`.
+
+## tyfigo env example
+
+```bash
+tyfigo env example [contract...] > .env.example
+```
+
+Prints a `NAME=` line for every variable declared in the contracts' `env`, in declaration order, with `# optional` above those
+whose schema accepts `undefined`. It never prints values.
+
+```txt
+PORT=
+DATABASE_URL=
+# optional
+SENTRY_DSN=
+```
+
+## tyfigo init
+
+```bash
+tyfigo init [--format yaml|toml|jsonc] [--dir config]
+```
+
+Writes `config/app.ts`, `config/app.config.<ext>` and `config/app.production.config.<ext>`, and prints the `tsconfig.json` entry
+for the optional content mapper. It refuses to overwrite any of the files (exit code 1).

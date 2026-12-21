@@ -19,11 +19,11 @@ await build({
 ```
 
 The target follows `platform`: `node` is a server build, anything else is a [browser build](/docs/browser-builds). esbuild has
-no mode, so the environment is `NODE_ENV` unless you pass `environment`.
+no mode, so the environment is `APP_ENV`, then `NODE_ENV`, unless you pass `environment`.
 
-A server build inlines every environment's layer files that exist when it builds, and picks them by `NODE_ENV` when the bundle
-starts unless you pass `environment` ([Server bundles](/docs/browser-builds#server-bundles)). It reads `.env` files and
-environment variables from the working directory then. Secrets in `.env` stay out of `dist/main.js`.
+A server build inlines every environment's packaged layer files that exist when it builds, and picks them by `APP_ENV`, then
+`NODE_ENV`, when the bundle starts unless you pass `environment` ([Server bundles](/docs/browser-builds#server-bundles)). It
+reads `.env` files and environment variables from the working directory then. Secrets in `.env` stay out of `dist/main.js`.
 
 ```json5 title="config/app.config.json5"
 {
@@ -48,6 +48,33 @@ const worker = {
 	queueHost: new URL(config.queue.url).host,
 };
 ```
+
+## Bundling tyfigo itself
+
+With `packages: 'external'`, as above, `tyfigo` stays in `node_modules` and needs nothing else. To bundle the main `tyfigo`
+entry into an ESM server bundle, add two settings. One of its dependencies, `jsonc-parser`, ships a UMD build under `main` and
+an ESM build under `module`, and the UMD build calls `require`:
+
+```ts title="build.ts"
+await build({
+	entryPoints: ['src/main.ts'],
+	outfile: 'dist/main.js',
+	bundle: true,
+	platform: 'node',
+	format: 'esm',
+	// Pick jsonc-parser's ESM build.
+	mainFields: ['module', 'main'],
+	// Give the remaining CommonJS code a require in an ES module.
+	banner: {
+		js: "import { createRequire as topLevelCreateRequire } from 'node:module'; const require = topLevelCreateRequire(import.meta.url);",
+	},
+	plugins: [tyfigo()],
+});
+```
+
+A bundled [contract](/docs/contracts) resolves `new URL('./app.config.yaml', import.meta.url)` against the bundle, so its config
+files are read from next to `dist/main.js`, not inlined. Copy them there (`config/*.config.yaml` to `dist/`), or mount them
+with [`TYFIGO_CONFIG_DIR`](/docs/deploy). Direct config imports are inlined by the plugin and need neither.
 
 ## tsup
 
