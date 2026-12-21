@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url';
 
 import { isFile } from '../core/files.ts';
 import { isPlainObject } from '../core/placeholders.ts';
-import { contentMappers } from '../tsconfig.ts';
+import { contentMappers, declaringTsconfig } from '../tsconfig.ts';
 
 import type { ContractData } from '../contract/evaluate.ts';
 
@@ -33,7 +33,7 @@ const tsconfigContracts = (tsconfig: string): string[] => {
 			mapper.package === 'tyfigo' && isPlainObject(mapper.options) ? mapper.options.contracts : undefined;
 		if (!isPlainObject(contracts)) return [];
 		return Object.values(contracts).flatMap((path) =>
-			typeof path === 'string' ? [resolve(dirname(declared.tsconfig), path)] : [],
+			typeof path === 'string' ? [resolve(dirname(declaringTsconfig(tsconfig)), path)] : [],
 		);
 	});
 };

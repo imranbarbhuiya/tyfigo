@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 
 import { isFile } from '../core/files.ts';
@@ -119,13 +119,35 @@ const contractSource = (format: InitFormat, schema: InitSchema) => {
  * The first schema library installed where `cwd` resolves packages, or `none`.
  */
 export const detectSchema = (cwd: string): InitSchema => {
-	for (let directory = resolve(cwd); ; directory = dirname(directory)) {
-		const library = (['zod', 'valibot', 'arktype'] as const).find((name) =>
-			isFile(join(directory, 'node_modules', name, 'package.json')),
-		);
-		if (library) return library;
-		if (dirname(directory) === directory) return 'none';
+	const libraries = ['zod', 'valibot', 'arktype'] as const;
+	const start = resolve(cwd);
+	for (let directory = start; ; directory = dirname(directory)) {
+		const manifest = join(directory, 'package.json');
+		if (isFile(manifest)) {
+			try {
+				const packageJson = JSON.parse(readFileSync(manifest, 'utf8')) as {
+					readonly dependencies?: Record<string, unknown>;
+					readonly devDependencies?: Record<string, unknown>;
+				};
+				const listed = libraries.find(
+					(name) =>
+						Object.hasOwn(packageJson.dependencies ?? {}, name) ||
+						Object.hasOwn(packageJson.devDependencies ?? {}, name),
+				);
+				if (listed) return listed;
+			} catch {
+				// A malformed package manifest should not stop init from checking installed packages.
+			}
+			break;
+		}
+		if (dirname(directory) === directory) break;
 	}
+	for (let directory = start; ; directory = dirname(directory)) {
+		const library = libraries.find((name) => isFile(join(directory, 'node_modules', name, 'package.json')));
+		if (library) return library;
+		if (dirname(directory) === directory) break;
+	}
+	return 'none';
 };
 
 const toPosix = (path: string) => path.split(sep).join('/');

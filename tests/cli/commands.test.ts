@@ -161,6 +161,18 @@ describe('tyfigo init', () => {
 		expect(await readFile(join(root, 'config/app.ts'), 'utf8')).toContain("import * as v from 'valibot';");
 	});
 
+	it('prefers a supported library listed by the nearest package manifest', async () => {
+		const root = await makeProject({ 'package.json': '{ "dependencies": { "zod": "^4" } }' });
+		await mkdir(join(root, 'node_modules'));
+		await symlink(
+			join(import.meta.dirname, '../../node_modules/valibot'),
+			join(root, 'node_modules/valibot'),
+			'dir',
+		);
+		const result = tyfigo(['init'], root);
+		expect(result.stdout).toContain('The contract validates with zod.');
+	});
+
 	it('writes into --dir and refuses to overwrite', async () => {
 		const root = await makeProject({ 'settings/app.config.yaml': 'keep: me\n' });
 		const result = tyfigo(['init', '--dir', 'settings'], root);

@@ -8,7 +8,7 @@ import { processEnv } from '../core/env.ts';
 import { readText } from '../core/files.ts';
 import { discoverEnvironments } from '../core/layers.ts';
 import { isPlainObject } from '../core/placeholders.ts';
-import { formatPath } from '../core/positions.ts';
+import { formatPath, pathKey } from '../core/positions.ts';
 import { toStandardSchema } from '../effect/standard.ts';
 import { sourceOf } from '../runtime/resolve.ts';
 
@@ -57,18 +57,33 @@ const startsWith = (path: readonly PropertyKey[], prefix: Path) =>
 	prefix.length <= path.length && prefix.every((segment, index) => String(path[index]) === String(segment));
 
 /**
- * A copy of `value` without the value at `path`: an object loses the key, and an array item becomes `undefined`.
+ * Removes all unresolved paths in one walk. Objects omit an unresolved property, while arrays retain their index as undefined.
  */
-const omit = (value: unknown, path: Path): unknown => {
-	const [key, ...rest] = path;
-	if (key === undefined) return undefined;
-	if (Array.isArray(value)) return value.map((item, index) => (index === key ? omit(item, rest) : item));
-	if (!isPlainObject(value)) return value;
-	return Object.fromEntries(
-		Object.entries(value).flatMap(([name, item]) =>
-			name === key ? (rest.length === 0 ? [] : [[name, omit(item, rest)]]) : [[name, item]],
-		),
-	);
+const stripUnchecked = (value: unknown, paths: readonly Path[]): unknown => {
+	const keys = new Set(paths.map(pathKey));
+	const visit = (item: unknown, path: Path): unknown => {
+		if (keys.has(pathKey(path))) return undefined;
+		if (Array.isArray(item)) {
+			return item.map((child, index) => {
+				const childPath = [...path, index];
+				return keys.has(pathKey(childPath)) ? undefined : visit(child, childPath);
+			});
+		}
+		if (!isPlainObject(item)) return item;
+		const result: Record<string, unknown> = {};
+		for (const [name, child] of Object.entries(item)) {
+			const childPath = [...path, name];
+			if (!keys.has(pathKey(childPath))) result[name] = visit(child, childPath);
+		}
+		return result;
+	};
+	return visit(value, []);
+};
+
+const schemaFailure = (error: unknown, thrown: WeakSet<object>) => {
+	const issue = { message: error instanceof Error ? error.message : String(error) };
+	thrown.add(issue);
+	return { issues: [issue] };
 };
 
 function* checkSteps(contract: LoadedContract, options: EvaluateOptions): Steps<Omit<CheckResult, 'contract'>> {
@@ -77,13 +92,41 @@ function* checkSteps(contract: LoadedContract, options: EvaluateOptions): Steps<
 	const { resolved, unchecked, environment } = evaluation;
 	if (contract.schema && resolved && diagnostics.length === 0) {
 		const source = sourceOf(resolved);
+		const thrown = new WeakSet<object>();
+		const schema = toStandardSchema(contract.schema);
+		const guardedSchema = {
+			'~standard': {
+				...schema['~standard'],
+				validate(value: unknown) {
+					try {
+						const result = schema['~standard'].validate(value);
+						return 'then' in result
+							? result.catch((error: unknown) => schemaFailure(error, thrown))
+							: result;
+					} catch (error) {
+						return schemaFailure(error, thrown);
+					}
+				},
+			},
+		} as typeof schema;
 		const result = yield {
-			schema: toStandardSchema(contract.schema),
+			schema: guardedSchema,
 			// An unresolved placeholder would reach the schema's transforms, which may throw on it (new URL('${API_URL}')).
-			value: unchecked.reduce(omit, evaluation.value),
+			value: stripUnchecked(evaluation.value, unchecked),
 			options: { subject: `config ${contract.file}`, source, redact: resolved.redact },
 		};
 		for (const issue of result.issues ?? []) {
+			if (thrown.has(issue)) {
+				if (unchecked.length > 0) continue;
+				diagnostics.push({
+					file: contract.file,
+					line: 1,
+					column: 1,
+					code: 'error',
+					message: resolved.redact(issue.message),
+				});
+				continue;
+			}
 			const path = Array.from(issue.path ?? [], (segment) =>
 				typeof segment === 'object' ? segment.key : segment,
 			);

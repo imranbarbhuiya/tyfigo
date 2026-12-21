@@ -140,6 +140,48 @@ export default defineConfig({
 		expect(result.status).toBe(1);
 	});
 
+	it('counts a parent transform throw as unchecked and keeps other diagnostics', async () => {
+		const root = await makeProject({
+			'package.json': '{ "type": "module" }',
+			'config/app.ts': `import { defineConfig } from '${imports.tyfigo}';
+import { z } from '${imports.zod}';
+export default defineConfig({
+	file: new URL('./app.config.yaml', import.meta.url),
+	schema: z.object({
+		api: z.object({ url: z.string() }).transform((value) => { if (!value.url) throw new Error('missing url'); return value; }),
+		port: z.number(),
+	}),
+});
+`,
+			'config/app.config.yaml': 'api:\n  url: ${API_URL}\nport: oops\n',
+		});
+		const result = tyfigo(['check', 'config/app.ts'], root);
+		expect(result.stdout).toContain(
+			'config/app.config.yaml:3:7 [schema] port: Invalid input: expected number, received string',
+		);
+		expect(result.stdout).toContain('1 value unchecked');
+		expect(result.stdout).not.toContain('missing url');
+		expect(result.status).toBe(1);
+	});
+
+	it('strips many unchecked paths in one walk', { timeout: 30_000 }, async () => {
+		const count = 20_000;
+		const root = await makeProject({
+			'package.json': '{ "type": "module" }',
+			'config/app.ts': `import { defineConfig } from '${imports.tyfigo}';
+import { z } from '${imports.zod}';
+export default defineConfig({ file: new URL('./app.config.yaml', import.meta.url), schema: z.record(z.string(), z.string()) });
+`,
+			'config/app.config.yaml':
+				Array.from({ length: count }, (_, index) => `key${index}: \${KEY${index}}`).join('\n') + '\n',
+		});
+		const started = performance.now();
+		const result = tyfigo(['check', 'config/app.ts'], root);
+		expect(performance.now() - started).toBeLessThan(30_000);
+		expect(result.status).toBe(0);
+		expect(result.stdout).toContain(`${count} values unchecked`);
+	});
+
 	it('decodes defaults through the variable schema', async () => {
 		const root = await makeProject({
 			...fixture,
@@ -247,9 +289,7 @@ describe('tyfigo check, resolved', () => {
 			'config/app.config.yaml': fixture['config/app.config.yaml'].replace('postgres://app', 'mysql://app'),
 		});
 		const result = tyfigo(['check', '--dotenv', 'prod.env', '--env', 'production'], root, {});
-		expect(result.stdout).toContain(
-			'config/app.config.yaml:7:8 [schema] database.dsn: bad dsn mysql://app:[redacted]@db',
-		);
+		expect(result.stdout).toContain('config/app.config.yaml:7:8 [schema] database.dsn: bad dsn [redacted]');
 		expect(result.status).toBe(1);
 	});
 });
