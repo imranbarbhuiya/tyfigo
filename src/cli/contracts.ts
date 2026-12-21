@@ -58,15 +58,24 @@ const isContract = (value: unknown): value is ContractData =>
 		(typeof value.schema === 'object' && value.schema !== null) ||
 		typeof value.schema === 'function');
 
+/**
+ * Why a contract module failed to import. A missing module's message names only module specifiers and paths, so it is shown.
+ * Any other error comes from the contract's own code, which runs with the environment loaded and may have put a secret in the
+ * message, as an env schema that parses `process.env` when the module loads does. Only its class is shown.
+ */
+const importFailure = (error: unknown, path: string): string => {
+	if (error instanceof Error && 'code' in error && error.code === 'ERR_MODULE_NOT_FOUND') return error.message;
+	const kind = [SyntaxError, TypeError, ReferenceError, RangeError].find((type) => error instanceof type)?.name;
+	return `it threw ${kind ? `a ${kind}` : 'an error'}. The message is hidden because it may hold a secret; import the file directly, as in node ${path}, to see it`;
+};
+
 export const importContract = async (path: string): Promise<LoadedContract> => {
 	if (!isFile(path)) throw new UsageError(`Cannot find contract ${path}`);
 	let module: { readonly default?: unknown };
 	try {
 		module = (await import(pathToFileURL(path).href)) as { readonly default?: unknown };
 	} catch (error) {
-		throw new UsageError(
-			`Cannot import contract ${path}: ${error instanceof Error ? error.message : String(error)}`,
-		);
+		throw new UsageError(`Cannot import contract ${path}: ${importFailure(error, path)}`);
 	}
 	const contract = module.default;
 	if (!isContract(contract)) throw new UsageError(`${path} has no default export from defineConfig()`);

@@ -31,7 +31,9 @@ Each command takes contract paths. Without them, it reads the contracts listed i
 Only the `tyfigo` entries count, and an entry inherited through `extends` counts too. Paths are relative to the tsconfig that
 declares the entry. With no paths and no contracts in `tsconfig.json`, the command exits with code 2.
 
-Contracts are loaded with a dynamic `import()`. Node 24 strips TypeScript types natively, and Bun runs TypeScript too.
+Contracts are loaded with a dynamic `import()`. Node 24 strips TypeScript types natively, and Bun runs TypeScript too. When a
+contract can't be imported because a module is missing, the error names it. When the contract's own code throws, only the
+error's class is printed, since its message can hold a secret from the environment. Run `node config/app.ts` to see it.
 
 ## tyfigo check
 

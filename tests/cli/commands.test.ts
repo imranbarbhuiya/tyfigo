@@ -192,3 +192,26 @@ describe('tyfigo init', () => {
 		expect(tyfigo(['init', '--format', 'xml'], root).status).toBe(2);
 	});
 });
+
+describe('a contract that fails to import', () => {
+	it('hides the message of an error the contract threw, which may hold a secret', async () => {
+		const root = await makeProject({ 'config/app.ts': 'throw new TypeError(process.env.API_KEY);\n' });
+		for (const command of ['check', 'explain']) {
+			const result = tyfigo([command, ...(command === 'explain' ? ['server.port'] : []), 'config/app.ts'], root, {
+				API_KEY: secret,
+			});
+			expect(result.stderr).not.toContain(secret);
+			expect(result.stderr).toMatch(
+				/^tyfigo: Cannot import contract \S+app\.ts: it threw a TypeError\. The message is hidden because it may hold a secret/u,
+			);
+			expect(result.status).toBe(2);
+		}
+	});
+
+	it('shows which module is missing', async () => {
+		const root = await makeProject({ 'config/app.ts': "import 'tyfigo-missing-package';\n" });
+		expect(tyfigo(['check', 'config/app.ts'], root).stderr).toContain(
+			"Cannot find package 'tyfigo-missing-package'",
+		);
+	});
+});
