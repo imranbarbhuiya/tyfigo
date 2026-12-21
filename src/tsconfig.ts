@@ -69,3 +69,9 @@ export const contentMappers = (tsconfig: string, seen = new Set<string>()): Cont
 	}
 	return undefined;
 };
+
+/**
+ * The tsconfig that owns inherited content mapper options.
+ */
+export const declaringTsconfig = (tsconfig: string): string =>
+	contentMappers(resolve(tsconfig))?.tsconfig ?? resolve(tsconfig);

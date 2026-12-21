@@ -5,6 +5,7 @@ import { generateTypes } from './generate.ts';
 import { RpcError, RpcErrorCode } from './rpc.ts';
 
 import { parseConfigPath } from '../core/formats/index.ts';
+import { declaringTsconfig } from '../tsconfig.ts';
 
 import type { RpcHandler } from './rpc.ts';
 
@@ -27,7 +28,7 @@ const projectOptions = (
 	params: Record<string, unknown>,
 ): { readonly state: ProjectState; readonly diagnostics: readonly unknown[] } => {
 	const configFileName = typeof params.configFileName === 'string' ? params.configFileName : '';
-	const root = configFileName === '' ? process.cwd() : dirname(resolve(configFileName));
+	const root = configFileName === '' ? process.cwd() : dirname(resolve(declaringTsconfig(configFileName)));
 	const options = params.options;
 	if (options === undefined) return { state: { contracts: new Map() }, diagnostics: [] };
 	if (!isRecord(options)) {

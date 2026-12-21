@@ -259,6 +259,44 @@ describe('content mapper', () => {
 		]);
 	});
 
+	it('types a schema-less whole placeholder through its env decoder', async () => {
+		const result = await typeCheck({
+			files: {
+				'app.ts':
+					"import { defineConfig } from 'tyfigo';\nimport { z } from 'zod';\nexport default defineConfig({ file: '/project/app.config.yaml', env: { PORT: z.coerce.number() } });\n",
+				'app.config.yaml': 'port: ${PORT}\n',
+				'index.ts': "import config from './app.config.yaml';\nexport const port: number = config.port;\n",
+			},
+			mappers: [{ package: 'tyfigo', extensions, options: { contracts: { 'app.config.yaml': 'app.ts' } } }],
+			packages: { zod: join(root, 'node_modules/zod') },
+		});
+		expect(result).toEqual({ status: 0, output: [] });
+	});
+
+	it('resolves inherited contract paths against the declaring tsconfig', async () => {
+		const result = await typeCheck({
+			files: {
+				'app.ts': contract,
+				'app.config.yaml': 'mode: development\nport: 3000\n',
+				'app.production.config.yaml': undefined,
+				'cfg/tsconfig.base.json': JSON.stringify({
+					contentMappers: [
+						{
+							package: 'tyfigo',
+							extensions,
+							options: { contracts: { '../app.config.yaml': '../app.ts' } },
+						},
+					],
+				}),
+				'tsconfig.json': '{ "extends": "./cfg/tsconfig.base.json", "include": ["**/*"] }',
+				'index.ts': "import config from './app.config.yaml';\nexport const port: number = config.port;\n",
+			},
+			mappers: [{ package: 'tyfigo', extensions }],
+			packages: { zod: join(root, 'node_modules/zod') },
+		});
+		expect(result).toEqual({ status: 0, output: [] });
+	});
+
 	it('reports an extra key at its line', async () => {
 		const result = await typeCheck({
 			files: {
@@ -473,7 +511,7 @@ describe('content mapper', () => {
 		expect(result).toEqual({
 			status: 2,
 			output: [
-				`app.staging.config.toml(1,1): error TS1360: Type '"tyfigo1003: Cannot read app.config.toml, the base file that app.staging.config.toml layers on. Base file names can't contain dots unless the mapper's contracts option names them."' does not satisfy the expected type 'never'.`,
+				`app.staging.config.toml(1,1): error TS1360: Type '"tyfigo1003: Cannot read app.config.toml, the base file that app.staging.config.toml layers on. The base file is missing."' does not satisfy the expected type 'never'.`,
 			],
 		});
 	});
@@ -599,6 +637,25 @@ describe('content mapper', () => {
 		expect(result).toEqual({ status: 0, output: [] });
 	});
 
+	it('checks a typed default in a non-base layer', async () => {
+		const result = await typeCheck({
+			files: {
+				'app.ts': contract,
+				'app.config.yaml': 'mode: development\nport: 3000\n',
+				'app.production.config.yaml': 'port: ${PORT:-oops}\n',
+				'index.ts': "import config from './app.production.config.yaml';\nexport { config };\n",
+			},
+			mappers: [{ package: 'tyfigo', extensions, options: { contracts: { 'app.config.yaml': 'app.ts' } } }],
+			packages: { zod: join(root, 'node_modules/zod') },
+		});
+		expect(result.status).toBe(2);
+		expect(result.output).toEqual([
+			expect.stringMatching(
+				/^app\.production\.config\.yaml\(1,1\): error TS2322: Type 'string' is not assignable to type /u,
+			),
+		]);
+	});
+
 	describe('a layer whose base file exists only where the app runs', () => {
 		it('is typed by a contract with a schema', async () => {
 			const result = await typeCheck({
@@ -647,6 +704,7 @@ describe('content mapper', () => {
 		});
 		expect(result.status).toBe(2);
 		expect(result.output).toEqual([
+			expect.stringMatching(/^my\.app\.config\.yaml\(1,1\): error TS1360: .*contract\.load\(\)/u),
 			expect.stringMatching(
 				/^my\.app\.production\.config\.yaml\(1,1\): error TS2322: Type '"staging"' is not assignable to type /u,
 			),
@@ -663,7 +721,7 @@ describe('content mapper', () => {
 		expect(result).toEqual({
 			status: 2,
 			output: [
-				`my.app.config.yaml(1,1): error TS1360: Type '"tyfigo1003: Cannot read my.config.yaml, the base file that my.app.config.yaml layers on. Base file names can't contain dots unless the mapper's contracts option names them."' does not satisfy the expected type 'never'.`,
+				`my.app.config.yaml(1,1): error TS1360: Type '"tyfigo1003: Cannot read my.config.yaml, the base file that my.app.config.yaml layers on. The base file is missing."' does not satisfy the expected type 'never'.`,
 			],
 		});
 	});

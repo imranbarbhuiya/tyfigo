@@ -129,6 +129,10 @@ config/app.production.config.yaml(5,5): error TS2322: Type 'string' is not assig
 `bun check --no-script --runExternalCode` reports the same errors. See
 [Type checking](https://tyfigo.vercel.app/docs/type-checking) and [Editor setup](https://tyfigo.vercel.app/docs/editor-setup).
 
+The mapper follows the contract map for inherited tsconfigs. A dotted base such as `my.app.config.yaml` can be used by its
+contract and its layers, but importing that base directly is rejected so the runtime path stays unambiguous. Use
+`contract.load()` for it.
+
 ## Why tyfigo
 
 |                                        | tyfigo                             | Motherload                | node-config             | c12                        | t3-env                                         |
@@ -169,6 +173,7 @@ const config = await contract.load({
 ## Security
 
 - Problem and validation messages never contain values from environment variables or `.env` files; they show `[redacted]`.
+  Composite tokens that contain short secrets are redacted as a whole token too.
 - Keys named `__proto__`, `constructor` or `prototype` are rejected in every format.
 - Cyclic YAML aliases are rejected, and a file may use at most 100 aliases.
 - Config and `.env` files larger than 1 MiB, and values nested deeper than 64 levels, are rejected.

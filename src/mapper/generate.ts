@@ -1,6 +1,8 @@
 import { Buffer } from 'node:buffer';
 import { basename, dirname, extname, relative, resolve } from 'node:path';
 
+import { validEnvironment } from '../core/env.ts';
+import { isFile } from '../core/files.ts';
 import { formatExtensions, formatOfExtension, parseConfigPath } from '../core/formats/index.ts';
 import { isPlainObject, scanPlaceholders } from '../core/placeholders.ts';
 import { pathKey, SourceIndex } from '../core/positions.ts';
@@ -99,6 +101,7 @@ export const configFileRole = (path: string): ConfigFileRole | undefined => {
 	const base = `${stem}${name.suffix}`;
 	const isLocal = rest.at(-1) === 'local';
 	const environment = (isLocal ? rest.slice(0, -1) : rest).join('.') || undefined;
+	if (environment !== undefined && !validEnvironment(environment)) return undefined;
 	const kind: LayerKind = isLocal
 		? environment
 			? 'environment-local'
@@ -107,6 +110,29 @@ export const configFileRole = (path: string): ConfigFileRole | undefined => {
 			? 'environment'
 			: 'base';
 	return { kind, base, environment, format: name.format };
+};
+
+/**
+ * Reads a layer relative to a dotted base named by the contracts map. `null` marks an invalid environment name.
+ */
+const contractFileRole = (path: string, basePath: string): ConfigFileRole | null | undefined => {
+	const name = parseConfigPath(path);
+	const baseName = parseConfigPath(basePath);
+	if (!name || !baseName || name.suffix !== baseName.suffix || !name.stem.startsWith(`${baseName.stem}.`)) {
+		return undefined;
+	}
+	const rest = name.stem.slice(baseName.stem.length + 1).split('.');
+	const isLocal = rest.at(-1) === 'local';
+	const environment = (isLocal ? rest.slice(0, -1) : rest).join('.') || undefined;
+	if (environment !== undefined && !validEnvironment(environment)) return null;
+	const kind: LayerKind = isLocal
+		? environment
+			? 'environment-local'
+			: 'local'
+		: environment
+			? 'environment'
+			: 'base';
+	return { kind, base: basename(basePath), environment, format: name.format };
 };
 
 const wholePlaceholder = /^\$\{[A-Za-z_]\w*(?:(:-|:\?)([^}]*))?\}$/u;
@@ -293,7 +319,7 @@ class Generator {
 			value === null
 				? 'null'
 				: typeof value === 'string'
-					? this.placeholderType(value)
+					? this.stringType(value)
 					: typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint'
 						? typeof value
 						: 'unknown';
@@ -349,7 +375,12 @@ class Generator {
 		}
 
 		if (typeof value === 'string' && wholePlaceholder.test(value)) {
-			return this.mapped(writer, '(undefined as never)', path, 'value');
+			const match = wholePlaceholderWithName.exec(value);
+			const text =
+				this.contract && !this.contract.base && match?.[2] === ':-'
+					? `(undefined as unknown as ${this.placeholderType(value)})`
+					: '(undefined as never)';
+			return this.mapped(writer, text, path, 'value');
 		}
 
 		const text =
@@ -478,9 +509,14 @@ const baseImport = (writer: Writer, specifier: string) =>
  * A check, mapped to the start of the layer, that fails when TypeScript can't read the base file and the layer is typed by it.
  */
 const missingBase = (writer: Writer, file: string, base: string, schemaless: boolean) => {
+	const parsed = parseConfigPath(base);
 	const reason = schemaless
 		? 'A contract without a schema types its layers by the base file.'
-		: "Base file names can't contain dots unless the mapper's contracts option names them.";
+		: parsed?.stem.includes('.')
+			? "Base file names can't contain dots unless the mapper's contracts option names them."
+			: isFile(base)
+				? 'The base file exists but could not be typed.'
+				: 'The base file is missing.';
 	const message = `tyfigo${diagnosticCodes['file-not-found']}: Cannot read ${basename(base)}, the base file that ${basename(file)} layers on. ${reason}`;
 	// A failed import is an error type, which turns any conditional type it appears in into `any`. Its keys are still those of
 	// `any`, and only they include `symbol`.
@@ -600,6 +636,11 @@ const contractModule = (generator: Generator, value: unknown, file: string, cont
 	if (base !== undefined) missingBase(writer.write('\n'), file, base, true);
 	const checks = generator.placeholderChecks(value);
 	const statements = contractStatements(generator, value);
+	const parsed = parseConfigPath(file);
+	if (base === undefined && parsed?.stem.includes('.')) {
+		const message = `A dotted base file cannot be imported directly: ${basename(file)}. Use contract.load() to load it.`;
+		writer.write('\n').map(`(${JSON.stringify(message)} satisfies never);`, 0, 0, SpanMapKind.Atom);
+	}
 	if (checks.text !== '') writer.write('\n').append(checks);
 	if (statements.text !== '') writer.write('\n').append(statements);
 	return writer.write('\ndeclare const config: DeepReadonly<Contract>;\nexport default config;\n');
@@ -613,7 +654,27 @@ const contractModule = (generator: Generator, value: unknown, file: string, cont
  */
 export const generateTypes = (path: string, text: string, options: GenerateOptions = {}): GeneratedModule => {
 	const file = resolve(path);
-	const role = configFileRole(file);
+	const parsedPath = parseConfigPath(file);
+	const configuredBase = options.base === undefined ? undefined : resolve(options.base);
+	const namedRole = configFileRole(file);
+	const contractedRole =
+		options.contract && configuredBase !== undefined && configuredBase !== file
+			? contractFileRole(file, configuredBase)
+			: undefined;
+	if (contractedRole === null) {
+		const problem = fileProblem(
+			file,
+			'invalid-environment',
+			'Invalid environment name in a contracted layer. Use letters, digits, hyphens and underscores, starting with a letter or digit.',
+		);
+		return finish(undefined, [problem]);
+	}
+	const role =
+		namedRole ??
+		contractedRole ??
+		(options.contract && parsedPath && configuredBase === file
+			? { kind: 'base' as const, base: basename(file), environment: undefined, format: parsedPath.format }
+			: undefined);
 	const format = role?.format ?? formatOfExtension(extname(file));
 	if (!format) {
 		const message = `${basename(file)} is not a file tyfigo reads. tyfigo handles files ending in ${Object.keys(formatExtensions).join(', ')}`;
@@ -627,7 +688,7 @@ export const generateTypes = (path: string, text: string, options: GenerateOptio
 		return finish(baseModule(new Generator(text, parsed.positions, format, false), parsed.value), parsed.problems);
 	}
 
-	const base = options.base === undefined ? resolve(dirname(file), role.base) : resolve(options.base);
+	const base = options.base === undefined ? resolve(dirname(file), role.base) : configuredBase!;
 	const contract = options.contract
 		? { specifier: importSpecifier(file, resolve(options.contract)), base: base === file }
 		: undefined;

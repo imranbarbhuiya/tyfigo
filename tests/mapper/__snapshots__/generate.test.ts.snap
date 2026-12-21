@@ -27,7 +27,7 @@ type Override<T> = T extends readonly unknown[]
 		: T;
 type At<T, K> = T extends object ? (K extends keyof T ? T[K] : any) : any;
 
-(undefined as unknown as (symbol extends keyof typeof Base ? "tyfigo1003: Cannot read app.config.ini, the base file that app.production.config.ini layers on. Base file names can't contain dots unless the mapper's contracts option names them." : never)) satisfies never;
+(undefined as unknown as (symbol extends keyof typeof Base ? "tyfigo1003: Cannot read app.config.ini, the base file that app.production.config.ini layers on. The base file is missing." : never)) satisfies never;
 ({ port: "3000" }) satisfies Override<Config>;
 ({ tags: ["c"] }) satisfies Override<Config>;
 ({ db: {} }) satisfies Override<Config>;
@@ -65,7 +65,7 @@ type Override<T> = T extends readonly unknown[]
 			: { readonly [K in keyof T]?: Override<T[K]> }
 		: T;
 
-(undefined as unknown as (symbol extends keyof typeof Base ? "tyfigo1003: Cannot read app.config.json5, the base file that app.production.config.json5 layers on. Base file names can't contain dots unless the mapper's contracts option names them." : never)) satisfies never;
+(undefined as unknown as (symbol extends keyof typeof Base ? "tyfigo1003: Cannot read app.config.json5, the base file that app.production.config.json5 layers on. The base file is missing." : never)) satisfies never;
 ({ port: 16 }) satisfies Override<Config>;
 ({ 'my-key': 'no' }) satisfies Override<Config>;
 
@@ -100,7 +100,7 @@ type Override<T> = T extends readonly unknown[]
 		: T;
 type At<T, K> = T extends object ? (K extends keyof T ? T[K] : any) : any;
 
-(undefined as unknown as (symbol extends keyof typeof Base ? "tyfigo1003: Cannot read app.config.jsonc, the base file that app.production.config.jsonc layers on. Base file names can't contain dots unless the mapper's contracts option names them." : never)) satisfies never;
+(undefined as unknown as (symbol extends keyof typeof Base ? "tyfigo1003: Cannot read app.config.jsonc, the base file that app.production.config.jsonc layers on. The base file is missing." : never)) satisfies never;
 ({ "port": "3000" }) satisfies Override<Config>;
 ({ "db": {} }) satisfies Override<Config>;
 ({ "host": "x" }) satisfies Override<At<Config, "db">>;
@@ -136,7 +136,7 @@ type Override<T> = T extends readonly unknown[]
 		: T;
 type At<T, K> = T extends object ? (K extends keyof T ? T[K] : any) : any;
 
-(undefined as unknown as (symbol extends keyof typeof Base ? "tyfigo1003: Cannot read app.config.properties, the base file that app.production.config.properties layers on. Base file names can't contain dots unless the mapper's contracts option names them." : never)) satisfies never;
+(undefined as unknown as (symbol extends keyof typeof Base ? "tyfigo1003: Cannot read app.config.properties, the base file that app.production.config.properties layers on. The base file is missing." : never)) satisfies never;
 ({ port: "abc" }) satisfies Override<Config>;
 ({ db: {} }) satisfies Override<Config>;
 ({ host: "x" }) satisfies Override<At<Config, "db">>;
@@ -173,7 +173,7 @@ type Override<T> = T extends readonly unknown[]
 		: T;
 type At<T, K> = T extends object ? (K extends keyof T ? T[K] : any) : any;
 
-(undefined as unknown as (symbol extends keyof typeof Base ? "tyfigo1003: Cannot read app.config.toml, the base file that app.production.config.toml layers on. Base file names can't contain dots unless the mapper's contracts option names them." : never)) satisfies never;
+(undefined as unknown as (symbol extends keyof typeof Base ? "tyfigo1003: Cannot read app.config.toml, the base file that app.production.config.toml layers on. The base file is missing." : never)) satisfies never;
 ({ port: "3000" }) satisfies Override<Config>;
 ({ db: {} }) satisfies Override<Config>;
 ({ url: "y" }) satisfies Override<At<Config, "db">>;
@@ -344,7 +344,7 @@ type Override<T> = T extends readonly unknown[]
 		: T;
 type At<T, K> = T extends object ? (K extends keyof T ? T[K] : any) : any;
 
-(undefined as unknown as (symbol extends keyof typeof Base ? "tyfigo1003: Cannot read app.config.xml, the base file that app.production.config.xml layers on. Base file names can't contain dots unless the mapper's contracts option names them." : never)) satisfies never;
+(undefined as unknown as (symbol extends keyof typeof Base ? "tyfigo1003: Cannot read app.config.xml, the base file that app.production.config.xml layers on. The base file is missing." : never)) satisfies never;
 ({ app: {} }) satisfies Override<Config>;
 ({ "@env": "prod" }) satisfies Override<At<Config, "app">>;
 ({ port: "abc" }) satisfies Override<At<Config, "app">>;
@@ -399,7 +399,7 @@ type Override<T> = T extends readonly unknown[]
 		: T;
 type At<T, K> = T extends object ? (K extends keyof T ? T[K] : any) : any;
 
-(undefined as unknown as (symbol extends keyof typeof Base ? "tyfigo1003: Cannot read app.config.yaml, the base file that app.production.config.yaml layers on. Base file names can't contain dots unless the mapper's contracts option names them." : never)) satisfies never;
+(undefined as unknown as (symbol extends keyof typeof Base ? "tyfigo1003: Cannot read app.config.yaml, the base file that app.production.config.yaml layers on. The base file is missing." : never)) satisfies never;
 ({ port: (undefined as never) }) satisfies Override<Config>;
 ({ debug: "yes" }) satisfies Override<Config>;
 ({ unknown: 1 }) satisfies Override<Config>;

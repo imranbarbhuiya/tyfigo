@@ -122,6 +122,7 @@ describe('configFileRole', () => {
 			environment: 'test',
 		});
 		expect(configFileRole('app.json')).toBeUndefined();
+		expect(configFileRole('app.preview.internal.config.yaml')).toBeUndefined();
 	});
 
 	it('reads the layer of a file in a .config directory', () => {
@@ -272,7 +273,7 @@ describe('yaml details', () => {
 				'',
 				'type Config = typeof Base;',
 				'',
-				`(undefined as unknown as (symbol extends keyof typeof Base ? "tyfigo1003: Cannot read app.config.yaml, the base file that app.production.config.yaml layers on. Base file names can't contain dots unless the mapper's contracts option names them." : never)) satisfies never;`,
+				`(undefined as unknown as (symbol extends keyof typeof Base ? "tyfigo1003: Cannot read app.config.yaml, the base file that app.production.config.yaml layers on. The base file is missing." : never)) satisfies never;`,
 				'',
 				'declare const config: Config;',
 				'export default config;',
@@ -292,6 +293,20 @@ describe('yaml details', () => {
 });
 
 describe('problems', () => {
+	it('reports an invalid dotted environment relative to a contracted base', () => {
+		const module = generateTypes('/project/my.app.preview.internal.config.yaml', 'port: 1\n', {
+			base: '/project/my.app.config.yaml',
+			contract: '/project/app.ts',
+		});
+		expect(module.text).toContain('Invalid environment name in a contracted layer');
+	});
+
+	it('distinguishes an existing unusable base from a missing base', async () => {
+		const root = await makeProject({ 'app.config.yaml': '{\n', 'app.production.config.yaml': 'port: 1\n' });
+		const module = generateTypes(join(root, 'app.production.config.yaml'), 'port: 1\n');
+		expect(module.text).toContain('The base file exists but could not be typed.');
+	});
+
 	it('preserves recovered JSONC keys and maps a syntax problem to the extra comma', () => {
 		const text = '{\n\t"port": 1,,\n}';
 		const module = generateTypes('/project/app.config.jsonc', text);
