@@ -221,6 +221,38 @@ describe('content mapper', () => {
 		]);
 	});
 
+	it('checks values and keys deep inside an optional contract section', async () => {
+		const sections = contract.replace(
+			'section: z.object({ enabled: z.boolean() }).optional(),',
+			'section: z.object({ enabled: z.boolean(), inner: z.object({ a: z.number() }).optional() }).optional(),',
+		);
+		const layer = 'section:\n  enabled: ${PORT}\n  inner:\n    a: true\n    extra: 1\n';
+		for (const [file, text, line] of [
+			['app.production.config.yaml', layer, 1],
+			['app.config.yaml', `mode: development\nport: 3000\n${layer}`, 3],
+		] as const) {
+			const result = await typeCheck({
+				files: {
+					'app.ts': sections,
+					'app.config.yaml': 'mode: development\nport: 3000\n',
+					'app.production.config.yaml': 'port: 1\n',
+					[file]: text,
+					'index.ts': "import production from './app.production.config.yaml';\nexport { production };\n",
+				},
+				mappers: [{ package: 'tyfigo', extensions, options: { contracts: { 'app.config.yaml': 'app.ts' } } }],
+				packages: { zod: join(root, 'node_modules/zod') },
+			});
+			expect(result).toEqual({
+				status: 2,
+				output: [
+					`${file}(${line + 1},12): error TS1360: Type 'number' does not satisfy the expected type 'boolean'.`,
+					`${file}(${line + 3},5): error TS2322: Type 'boolean' is not assignable to type 'number'.`,
+					`${file}(${line + 4},5): error TS2353: Object literal may only specify known properties, and 'extra' does not exist in type '{ readonly a?: number | undefined; }'.`,
+				],
+			});
+		}
+	});
+
 	it('allows an optional contract section to be added only in production', async () => {
 		const result = await typeCheck({
 			files: {

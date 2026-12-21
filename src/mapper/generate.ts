@@ -612,9 +612,11 @@ const contractPrelude = (contract: string, features: ContractFeatures, inferred:
 			'type EnvValue<K extends string, Fallback> = string extends ContractEnvName<typeof contract>\n\t? Fallback\n\t: K extends ContractEnvName<typeof contract>\n\t\t? ContractEnvOutput<typeof contract, K>\n\t\t: never;\n',
 		);
 	}
+	// An optional section's input is `Section | undefined`. Only its object members have keys: keeping `unknown` for the
+	// `undefined` member would widen the whole union to `unknown` and accept anything under the section.
 	if (features.at) {
 		writer.write(
-			'type At<T, K extends PropertyKey> = T extends object ? K extends keyof T ? T[K] : unknown : unknown;\n',
+			'type At<T, K extends PropertyKey> = unknown extends T ? unknown : T extends object ? K extends keyof T ? T[K] : unknown : never;\n',
 		);
 	}
 	writer.write('type Contract = unknown extends Input ? ');
