@@ -268,7 +268,7 @@ describe('schemas', () => {
 				name: z.string().refine(() => false, { error: (issue) => `name ${String(issue.input)} is taken` }),
 			}),
 		});
-		const error = errorOf(() => contract.loadSync({ env: { WORKERS: 'x', NAME: 'ab' }, envFiles: false }));
+		const error = errorOf(() => contract.loadSync({ env: { WORKERS: 'x', NAME: 'nm4x' }, envFiles: false }));
 		expect(error).toBeInstanceOf(ConfigValidationError);
 		expect((error as ConfigValidationError).issues.map((issue) => issue.message)).toEqual([
 			'Invalid input: expected number, received string',

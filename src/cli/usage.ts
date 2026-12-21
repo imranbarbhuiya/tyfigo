@@ -9,7 +9,7 @@ Commands:
 
   explain <path> [contract...]  Show which file sets a value, and what it overrides
     --env <name>                The environment (default: APP_ENV, then NODE_ENV)
-    --show-values               Print the value; environment values stay [redacted]
+    --show-values               Print the value; secrets stay [redacted]
 
   env example [contract...]     Print a NAME= line for every declared environment variable
 

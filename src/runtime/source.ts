@@ -12,7 +12,7 @@ export interface SourcePosition {
 
 export interface ConfigSource {
 	/**
-	 * Removes substituted environment strings from schema issues.
+	 * Applies the redaction policy, with the environment values substituted into the config, to a schema message.
 	 */
 	readonly redact?: (message: string) => string;
 	/**

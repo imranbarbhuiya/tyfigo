@@ -8,7 +8,7 @@ import {
 	selectEnvironment,
 } from '../core/index.ts';
 
-import type { EnvVariables, MergedConfig, Path } from '../core/index.ts';
+import type { EnvVariables, MergedConfig, Path, Redact } from '../core/index.ts';
 import type { LoadedContract } from './contracts.ts';
 
 export interface ExplainOptions {
@@ -35,7 +35,7 @@ export interface Explanation {
 	readonly merges: boolean;
 	readonly origins: readonly string[];
 	/**
-	 * JSON text, with values from environment variables as `[redacted]`. Only with `showValues`.
+	 * JSON text, with secrets as `[redacted]` by the redaction policy. Only with `showValues`.
 	 */
 	readonly value?: string | undefined;
 }
@@ -82,22 +82,17 @@ const originsOf = (raw: unknown, variables: EnvVariables): string[] => {
 };
 
 /**
- * The resolved value, with every string that substituted a set variable replaced by `[redacted]`.
+ * The resolved value with each scalar passed through the redaction policy. A scalar that holds a secret becomes `[redacted]`.
  */
-const display = (raw: unknown, resolved: unknown, variables: EnvVariables): unknown => {
-	if (typeof raw === 'string') {
-		const fromEnv = placeholderReferences(raw).some(({ name }) => isSet(variables, name) && variables[name] !== '');
-		return fromEnv ? '[redacted]' : resolved;
+const display = (value: unknown, redact: Redact): unknown => {
+	if (Array.isArray(value)) return value.map((item) => display(item, redact));
+	if (isPlainObject(value)) {
+		return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, display(item, redact)]));
 	}
-	if (Array.isArray(raw) && Array.isArray(resolved)) {
-		return raw.map((item, index) => display(item, resolved[index], variables));
-	}
-	if (isPlainObject(raw) && isPlainObject(resolved)) {
-		return Object.fromEntries(
-			Object.entries(raw).map(([key, item]) => [key, display(item, resolved[key], variables)]),
-		);
-	}
-	return resolved;
+	const text = typeof value === 'string' ? value : JSON.stringify(value);
+	if (typeof text !== 'string') return value;
+	const safe = redact(text);
+	return safe === text ? value : safe;
 };
 
 // The key's line: an object's value starts at its first child.
@@ -130,6 +125,6 @@ export const explainContract = (
 		origins: originsOf(raw, merged.variables),
 	};
 	if (!options.showValues) return explanation;
-	const resolved = valueAt(resolveMerged(merged).value, path);
-	return { ...explanation, value: JSON.stringify(display(raw, resolved, merged.variables), null, 2) };
+	const resolved = resolveMerged(merged);
+	return { ...explanation, value: JSON.stringify(display(valueAt(resolved.value, path), resolved.redact), null, 2) };
 };

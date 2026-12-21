@@ -54,15 +54,15 @@ describe('tyfigo explain', () => {
 		);
 	});
 
-	it('tells a default from an environment variable, and hides values', async () => {
+	it('tells a default from an environment variable, and shows values that are not secrets', async () => {
 		const root = await makeProject(fixture);
 		const unset = tyfigo(['explain', 'server.port', 'config/app.ts'], root);
 		expect(unset.stdout).toContain('  from         default of ${PORT:-…}, because PORT is unset\n');
 		expect(unset.stdout).not.toContain('value');
 
 		const set = tyfigo(['explain', 'server.port', 'config/app.ts', '--show-values'], root, { PORT: '8080' });
-		expect(set.stdout).toContain('  from         environment variable PORT\n  value        "[redacted]"\n');
-		expect(set.stdout).not.toContain('8080');
+		// A plain integer is never treated as a secret.
+		expect(set.stdout).toContain('  from         environment variable PORT\n  value        8080\n');
 
 		const defaulted = tyfigo(['explain', 'server.port', 'config/app.ts', '--show-values'], root);
 		expect(defaulted.stdout).toContain('  value        3000\n');

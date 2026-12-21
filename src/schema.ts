@@ -96,16 +96,10 @@ export interface ValidateOptions {
 	readonly subject: string;
 	readonly source?: ConfigSource | undefined;
 	readonly redact?: Redact | undefined;
-	/**
-	 * A redactor for the given issues, for when what to redact depends on what they are about. An empty list stands for a thrown
-	 * error. Used when neither `redact` nor `source` is set.
-	 */
-	readonly redactIssues?: ((issues: readonly StandardSchemaV1.Issue[]) => Redact) | undefined;
 	readonly issues?: readonly ConfigIssue[] | undefined;
 }
 
-const redactorFor = (options: ValidateOptions, issues: readonly StandardSchemaV1.Issue[]): Redact | undefined =>
-	options.redact ?? options.source?.redact ?? options.redactIssues?.(issues);
+const redactorFor = (options: ValidateOptions): Redact => options.redact ?? options.source?.redact ?? ((text) => text);
 
 export const configOptions = (value: unknown): ValidateOptions => {
 	const source = configSource(value);
@@ -119,12 +113,12 @@ export const configOptions = (value: unknown): ValidateOptions => {
 
 export const validationIssues = (result: StandardSchemaV1.Result<unknown>, options: ValidateOptions): ConfigIssue[] => {
 	const issues = [...(options.issues ?? [])];
-	const redact = redactorFor(options, result.issues ?? []);
+	const redact = redactorFor(options);
 	for (const issue of result.issues ?? []) {
 		const path = Array.from(issue.path ?? [], (segment) => (typeof segment === 'object' ? segment.key : segment));
 		issues.push({
 			path,
-			message: redact ? redact(issue.message) : issue.message,
+			message: redact(issue.message),
 			location: options.source && locateIssue(options.source, path),
 		});
 	}
@@ -137,14 +131,26 @@ export const validationOutput = <T>(result: StandardSchemaV1.Result<T>, options:
 	return result.value;
 };
 
+/**
+ * A copy of an error a schema threw that holds only its redacted message, and its `name` and `code` when they are strings. The
+ * original may carry the input in `input`, `cause` or other properties, which Node prints for an uncaught error.
+ */
+export const redactedError = (error: unknown, options: ValidateOptions): Error => {
+	const copy = new Error(redactorFor(options)(error instanceof Error ? error.message : String(error)));
+	if (typeof error !== 'object' || error === null) return copy;
+	const { name, code } = error as { name?: unknown; code?: unknown };
+	// Like Error.prototype.name, so that it isn't printed as a property.
+	if (typeof name === 'string') {
+		Object.defineProperty(copy, 'name', { value: name, writable: true, configurable: true });
+	}
+	if (typeof code === 'string') Object.assign(copy, { code });
+	return copy;
+};
+
 // Some custom validators throw or reject instead of returning issues.
 export const validateStandard = <T>(schema: StandardSchemaV1<unknown, T>, value: unknown, options: ValidateOptions) => {
 	const protect = (error: unknown): never => {
-		const redact = redactorFor(options, []);
-		const message = error instanceof Error ? error.message : String(error);
-		const safe = redact?.(message);
-		if (safe !== undefined && safe !== message) throw new Error(safe);
-		throw error;
+		throw redactedError(error, options);
 	};
 	try {
 		const pending = schema['~standard'].validate(value);

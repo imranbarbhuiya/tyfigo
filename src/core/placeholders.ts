@@ -19,6 +19,9 @@ export interface PlaceholderInput extends PlaceholderSource, PlaceholderHooks {
 	 * Select the winning file for a merged value. Each input layer has already been syntax checked.
 	 */
 	readonly sourceAt?: (path: Path) => PlaceholderSource | undefined;
+	/**
+	 * Called with each set variable's value that is substituted, then with the whole resolved string. A default is never reported.
+	 */
 	readonly onSubstitute?: (value: string) => void;
 
 	readonly variables: EnvVariables;
@@ -221,7 +224,7 @@ export const resolvePlaceholders = (input: PlaceholderInput): PlaceholderResult 
 		const reported = problems.length;
 		const unresolved: string[] = [];
 		const occurrences = new Map<string, number>();
-		const substitutedValues: string[] = [];
+		const substituted: string[] = [];
 		const resolved = text.replaceAll(
 			placeholderPattern,
 			(raw, name: string | undefined, operator: string | undefined, argument: string | undefined) => {
@@ -253,10 +256,7 @@ export const resolvePlaceholders = (input: PlaceholderInput): PlaceholderResult 
 
 				const variable = Object.hasOwn(input.variables, name) ? input.variables[name] : undefined;
 				const isEmpty = variable === undefined || variable === '';
-				if (operator === ':-' && isEmpty) {
-					substitutedValues.push(argument ?? '');
-					return argument ?? '';
-				}
+				if (operator === ':-' && isEmpty) return argument ?? '';
 				if (input.onUnresolved && (operator === ':?' ? isEmpty : variable === undefined)) {
 					unresolved.push(name);
 					return raw;
@@ -277,14 +277,13 @@ export const resolvePlaceholders = (input: PlaceholderInput): PlaceholderResult 
 					return raw;
 				}
 
-				input.onSubstitute?.(variable);
-				substitutedValues.push(variable);
+				substituted.push(variable);
 				return variable;
 			},
 		);
-		// Keep the complete resolved value in the redaction set as well as each substituted component. This prevents a
-		// short secret from leaking when it is adjacent to literal text or another placeholder.
-		if (substitutedValues.length > 0) input.onSubstitute?.(resolved);
+		// The whole string is a value as well as each set variable in it, so a short secret next to literal text or another
+		// placeholder can't leak. A string filled only from defaults holds no environment value.
+		if (substituted.length > 0) for (const value of [...substituted, resolved]) input.onSubstitute?.(value);
 		if (unresolved.length > 0) {
 			input.onUnresolved?.(path);
 			return resolved;

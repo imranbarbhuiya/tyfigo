@@ -89,7 +89,7 @@ config/app.production.config.yaml:3:9 [invalid-variable] Environment variable 'P
 fail config/app.ts (production): 1 problem
 ```
 
-Values are never printed. A schema message that would contain a substituted value shows `[redacted]` instead.
+Messages follow the [redaction policy](/docs/errors#redaction), in text and in JSON.
 
 ### Output
 
@@ -147,8 +147,9 @@ server.host in config/app.ts (production)
   from         literal value
 ```
 
-An object prints every file it is merged from. `--show-values` adds the resolved value, with every string from an environment
-variable shown as `[redacted]`.
+An object prints every file it is merged from. `--show-values` adds the resolved value, with each value that holds a secret
+under the [redaction policy](/docs/errors#redaction) shown as `"[redacted]"`. A plain integer such as `PORT=8080` isn't a
+secret, so it is shown.
 
 ## tyfigo env example
 

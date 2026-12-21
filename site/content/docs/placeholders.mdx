@@ -143,4 +143,4 @@ ConfigModuleError: Invalid config /srv/app/config/app.config.yaml
 | `placeholder-type`    | Without a declared schema, the value doesn't read as the placeholder's type      |
 | `invalid-placeholder` | A malformed placeholder such as `${1PORT}` or an unclosed `${PORT`, in any layer |
 
-Messages name the variable, never its value. A schema message that would contain the value shows `[redacted]`.
+Messages name the variable, never its value. Schema messages follow the [redaction policy](/docs/errors#redaction).

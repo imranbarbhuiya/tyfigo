@@ -7,8 +7,8 @@ icon: TriangleAlert
 tyfigo collects every problem in a config and its layers and reports them together. At run time each is
 `file:line:column - message (code)`; `tyfigo check` prints `file:line:column [code] message`.
 
-No message contains a value that came from an environment variable or a `.env` file. Problems name the variable, and schema
-messages show `[redacted]` where a substituted value would appear.
+Problems name a variable, never its value. Schema messages, errors a schema throws and `tyfigo explain --show-values` go
+through the [redaction policy](#redaction).
 
 ## Problem codes
 
@@ -83,6 +83,31 @@ ConfigValidationError: Invalid config /srv/app/config/app.config.yaml:
 ```
 
 The Effect versions fail with `ConfigError` instead.
+
+## Redaction
+
+tyfigo can't know which variables are secrets, so it treats every environment value that reached the schema as one: every
+variable for `loadEnv`, and every variable substituted into the config for a config import or a contract, from the process
+environment or a `.env` file. The same rules apply to `ConfigValidationError`, `ConfigModuleError`, errors a schema throws,
+the Effect adapter, `tyfigo check` in text and JSON, and `tyfigo explain --show-values`:
+
+1. A value of 8 or more characters is replaced by `[redacted]` wherever it appears in a message, even inside a word.
+2. A value of 4 to 7 characters is replaced where it is a whole token: with `PASS=hunt3r`, `received hunt3r` becomes
+   `received [redacted]`, but `hunt3rs` is left alone.
+3. A value of 3 or fewer characters, a boolean-like word (`true`, `false`, `yes`, `no`, `on`, `off`) and a plain integer of up
+   to 7 characters are never treated as secrets. `WORKERS=x`, `SHLVL=1`, `CI=true` and `LANG=en` leave messages readable, and
+   so does a short secret: use 8 or more characters for anything secret.
+4. A string with placeholders counts as a value when at least one set variable was substituted into it, so `token: ${PREFIX}${KEY}`
+   and `dsn: user_${PASS}` are redacted as a whole. A value that came only from a default, such as `${PORT:-3000}` with `PORT`
+   unset, is never redacted.
+5. A quoted run of 6 or more characters that is part of a value of 8 or more characters is replaced, so a validator that
+   prints a slice of its input, such as Valibot's `startsWith`, doesn't leak it: `but received "[redacted]"`.
+6. The lowercase, uppercase and trimmed forms of a value of 8 or more characters are redacted too. tyfigo can't follow any
+   other transform, such as a slice that isn't quoted, Base64 or a parsed URL's parts.
+
+When a schema throws, tyfigo throws a new `Error` with the redacted message, and keeps only the original's `name` and `code`
+when they are strings. `input`, `cause` and every other property are dropped, since Node prints them for an uncaught error.
+In the Effect adapter, a schema that throws fails with a `ConfigError` instead of dying with the raw error.
 
 ## Async schemas
 

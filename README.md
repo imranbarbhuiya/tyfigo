@@ -172,8 +172,13 @@ const config = await contract.load({
 
 ## Security
 
-- Problem and validation messages never contain values from environment variables or `.env` files; they show `[redacted]`.
-  Composite tokens that contain short secrets are redacted as a whole token too.
+- Problems name variables, never their values. Schema messages, errors a schema throws, `tyfigo check` and
+  `tyfigo explain --show-values` replace environment values with `[redacted]`: values of 8 or more characters anywhere
+  (also lowercased, uppercased, trimmed, or as a quoted slice of 6 or more characters), values of 4 to 7 characters as whole
+  tokens, and whole strings a set variable was substituted into. Values of 3 or fewer characters, booleans, plain integers and
+  defaults are never treated as secrets, so give secrets at least 8 characters. Other transforms can't be tracked. A thrown
+  schema error is replaced by a new `Error` without `input`, `cause` or other properties. See
+  [Redaction](https://tyfigo.vercel.app/docs/errors#redaction).
 - Keys named `__proto__`, `constructor` or `prototype` are rejected in every format.
 - Cyclic YAML aliases are rejected, and a file may use at most 100 aliases.
 - Config and `.env` files larger than 1 MiB, and values nested deeper than 64 levels, are rejected.

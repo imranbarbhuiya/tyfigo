@@ -206,22 +206,12 @@ describe('validation redaction', () => {
 				['db', 'url'],
 			),
 		);
-		const error = validationError(() => loadEnv(schema, { env: { TOKEN: secret, OTHER: 'x' }, envFiles: false }));
+		const error = validationError(() =>
+			loadEnv(schema, { env: { TOKEN: secret, OTHER: 'oth3r' }, envFiles: false }),
+		);
 		expect(error.message).not.toContain(secret);
-		expect(error.message).not.toContain('x');
+		expect(error.message).not.toContain('oth3r');
 	});
-});
-
-it('redacts only the values of the variables an issue is about, and short values only as whole words', () => {
-	const schema = z.object({
-		PORT: z
-			.string()
-			.refine(() => false, { error: (issue) => `expected 1 to 5 digits, received ${String(issue.input)}` }),
-	});
-	const error = validationError(() =>
-		loadEnv(schema, { env: { PORT: 'x', SHLVL: '1', CI: 'true' }, envFiles: false }),
-	);
-	expect(error.issues.map((issue) => issue.message)).toEqual(['expected 1 to 5 digits, received [redacted]']);
 });
 
 it('sanitizes thrown and rejected validation messages', async () => {
