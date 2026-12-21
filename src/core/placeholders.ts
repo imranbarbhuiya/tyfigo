@@ -164,7 +164,7 @@ export const scanPlaceholders = (
 					raw,
 					occurrence,
 					'invalid-placeholder',
-					`Invalid placeholder '${raw}' at '${formatPath(path)}'`,
+					`Invalid placeholder at '${formatPath(path)}'`,
 				);
 			}
 		} else if (Array.isArray(value)) {
@@ -239,7 +239,7 @@ export const resolvePlaceholders = (input: PlaceholderInput): PlaceholderResult 
 						raw,
 						occurrence,
 						'invalid-placeholder',
-						`Invalid placeholder '${raw}' at '${formatPath(path)}'`,
+						`Invalid placeholder at '${formatPath(path)}'`,
 					);
 					return raw;
 				}

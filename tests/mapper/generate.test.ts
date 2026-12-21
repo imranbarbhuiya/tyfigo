@@ -337,7 +337,7 @@ describe('problems', () => {
 		const text = 'a: ${1BAD}\nb: ${REQUIRED:?set it}\n';
 		const module = generateTypes('/project/app.config.yaml', text);
 		expect(module.diagnostics).toEqual([]);
-		expect(module.text).toContain("tyfigo1007: Invalid placeholder '${1BAD}' at 'a'");
+		expect(module.text).toContain("tyfigo1007: Invalid placeholder at 'a'");
 		expect(
 			module.mappings
 				.filter(([start, length]) => virtualText(module, start, length).includes('satisfies never'))

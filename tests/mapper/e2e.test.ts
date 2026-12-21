@@ -533,7 +533,7 @@ export default defineConfig({ file: '/project/app.config.yaml', schema: z.object
 			expect.stringMatching(/^app\.config\.yaml\(2,1\): error TS1360: .*tyfigo1002: Map keys must be unique/u),
 			expect.stringMatching(/^app\.config\.yaml\(3,1\): error TS1360: .*tyfigo1012: Unsafe key 'prototype'/u),
 			expect.stringMatching(
-				/^app\.config\.yaml\(4,7\): error TS1360: .*tyfigo1007: Invalid placeholder '\$\{1BAD\}' at 'host'/u,
+				/^app\.config\.yaml\(4,7\): error TS1360: .*tyfigo1007: Invalid placeholder at 'host'/u,
 			),
 			"index.ts(2,7): error TS2322: Type 'string' is not assignable to type 'number'.",
 		]);

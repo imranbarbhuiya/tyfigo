@@ -230,6 +230,13 @@ describe('placeholder edge cases', () => {
 		]);
 	});
 
+	it('keeps the text of an invalid placeholder, which may be part of a secret, out of the message', () => {
+		const result = resolve(yaml, 'password: hunter2${secretTail\n');
+		expect(result.problems).toEqual([
+			expect.objectContaining({ code: 'invalid-placeholder', message: "Invalid placeholder at 'password'" }),
+		]);
+	});
+
 	it('treats an empty variable as set for ${VAR} and as missing for ${VAR:?}', () => {
 		const result = resolve(yaml, 'a: "${EMPTY}"\nb: "${EMPTY:?needed}"\n');
 		expect(result.value).toEqual({ a: '', b: '${EMPTY:?needed}' });
