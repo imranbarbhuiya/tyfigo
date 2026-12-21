@@ -146,6 +146,11 @@ class Writer {
 
 interface ContractContext {
 	readonly specifier: string;
+	/**
+	 * Whether the file is the base file. A whole-value placeholder in another layer takes its type from the first layer that sets
+	 * the path, which is usually the base file, so only the base file types one by its own default.
+	 */
+	readonly base: boolean;
 }
 
 interface ContractFeatures {
@@ -244,11 +249,24 @@ class Generator {
 		return writer.map(text, start, length, this.#slice(start, length) === text ? SpanMapKind.Verbatim : fallback);
 	}
 
+	/**
+	 * The type a whole-value placeholder resolves to without a decoder: its default's kind, or `string` without a default.
+	 */
 	placeholderType(text: string) {
-		const match = this.placeholders ? wholePlaceholder.exec(text) : null;
-		if (match?.[1] !== ':-') return 'string';
-		const value = this.format.parseScalar(match[2] ?? '');
+		const match = this.placeholders ? wholePlaceholderWithName.exec(text) : null;
+		if (match?.[2] !== ':-') return 'string';
+		const value = this.format.parseScalar(match[3] ?? '');
 		return value === null ? 'null' : typeof value;
+	}
+
+	/**
+	 * The type of a string value. With a contract, a whole-value placeholder is its declared variable's decoded output, `never`
+	 * for an undeclared variable (already an error), and {@link placeholderType} when the contract declares no `env`.
+	 */
+	stringType(text: string) {
+		const name = this.contract && wholePlaceholderWithName.exec(text)?.[1];
+		const type = this.placeholderType(text);
+		return name ? `EnvValue<${JSON.stringify(name)}, ${type}>` : type;
 	}
 
 	type(value: unknown, path: Path, indent: string): Writer {
@@ -352,7 +370,8 @@ class Generator {
 	 */
 	placeholderChecks(value: unknown): Writer {
 		const writer = new Writer();
-		if (!this.contract) return writer;
+		const { contract } = this;
+		if (!contract) return writer;
 		const visit = (item: unknown, path: Path) => {
 			if (typeof item === 'string') {
 				const span = this.positions.get(pathKey(path));
@@ -379,9 +398,10 @@ class Generator {
 							(type, segment) => `At<${type}, ${JSON.stringify(segment)}>`,
 							'Contract',
 						);
+						const fallback = contract.base ? this.placeholderType(item) : 'never';
 						writer
 							.map(
-								`((undefined as unknown as ContractEnvValue<${JSON.stringify(name)}>) satisfies ${target});`,
+								`((undefined as unknown as EnvValue<${JSON.stringify(name)}, ${fallback}>) satisfies ${target});`,
 								start,
 								end - start,
 								SpanMapKind.Atom,
@@ -435,66 +455,46 @@ const baseModule = (generator: Generator, value: unknown) =>
 		.append(generator.type(value, [], ''))
 		.write(';\nexport default config;\n');
 
-const contractPrelude = (specifier: string, features: ContractFeatures) => {
-	const imports = ['ContractInput', 'DeepPartial', 'DeepReadonly'];
-	if (features.names) imports.splice(0, 0, 'ContractEnvName');
-	if (features.values) imports.splice(features.names ? 1 : 0, 0, 'ContractEnvOutput');
-	const writer = new Writer()
-		.write('import type contract from ')
-		.map(JSON.stringify(specifier), 0, 0, SpanMapKind.Atom)
-		.write(`;\nimport type { ${imports.join(', ')} } from "tyfigo";\n\n`)
-		.write('type Contract = ContractInput<typeof contract>;\n');
-	if (features.values) {
-		writer.write(
-			'type ContractEnvValue<K extends string> = K extends ContractEnvName<typeof contract> ? ContractEnvOutput<typeof contract, K> : never;\n',
-		);
-	}
-	if (features.at) {
-		writer.write(
-			'type At<T, K extends PropertyKey> = T extends object ? K extends keyof T ? T[K] : unknown : unknown;\n',
-		);
-	}
-	return writer;
-};
-
-const contractStatements = (generator: Generator, value: unknown) => {
-	const statements = new Writer();
-	const visit = (object: Record<string, unknown>, path: Path, target: string) => {
-		for (const [key, item] of Object.entries(object)) {
-			const childPath = [...path, key];
-			statements.write('({ ');
-			generator.key(statements, key, childPath);
-			statements.write(': ').append(generator.value(item, childPath, true));
-			statements.write(` }) satisfies DeepPartial<${target}>;\n`);
-			if (isPlainObject(item)) visit(item, childPath, `At<${target}, ${JSON.stringify(key)}>`);
-		}
-	};
-	if (isPlainObject(value)) visit(value, [], 'Contract');
-	else {
-		statements
-			.write('(')
-			.append(generator.value(value, [], false))
-			.write(') satisfies DeepPartial<Contract>;\n');
-	}
-	return statements;
-};
-
-const contractBaseModule = (generator: Generator, value: unknown, specifier: string) => {
-	const features = contractFeatures(value);
-	const writer = contractPrelude(specifier, features);
-	const checks = generator.placeholderChecks(value);
-	const statements = contractStatements(generator, value);
-	if (checks.text !== '') writer.write('\n').append(checks);
-	if (statements.text !== '') writer.write('\n').append(statements);
-	return writer.write('\ndeclare const config: DeepReadonly<Contract>;\nexport default config;\n');
-};
-
 const importSpecifier = (from: string, to: string) => {
 	const specifier = relative(dirname(from), to).replaceAll('\\', '/');
 	return specifier.startsWith('.') ? specifier : `./${specifier}`;
 };
 
-const layerModule = (generator: Generator, value: unknown, specifier: string) => {
+const overrideType =
+	'type Override<T> = T extends readonly unknown[]\n\t? T\n\t: T extends object\n\t\t? [keyof T] extends [never]\n\t\t\t? { readonly [key: string]: never }\n\t\t\t: { readonly [K in keyof T]?: Override<T[K]> }\n\t\t: T;\n';
+
+/**
+ * Imports the base file's type for a layer. The import may fail: the base file can exist only in the mounted directory, which a
+ * contract with a schema allows. `missingBase` reports a failed import when the layer needs the base file's type.
+ */
+const baseImport = (writer: Writer, specifier: string) =>
+	writer
+		.write('// @ts-ignore The base file may exist only where the app runs.\nimport type Base from ')
+		.map(JSON.stringify(specifier), 0, 0, SpanMapKind.Atom)
+		.write(';\n');
+
+/**
+ * A check, mapped to the start of the layer, that fails when TypeScript can't read the base file and the layer is typed by it.
+ */
+const missingBase = (writer: Writer, file: string, base: string, schemaless: boolean) => {
+	const reason = schemaless
+		? 'A contract without a schema types its layers by the base file.'
+		: "Base file names can't contain dots unless the mapper's contracts option names them.";
+	const message = `tyfigo${diagnosticCodes['file-not-found']}: Cannot read ${basename(base)}, the base file that ${basename(file)} layers on. ${reason}`;
+	// A failed import is an error type, which turns any conditional type it appears in into `any`. Its keys are still those of
+	// `any`, and only they include `symbol`.
+	const condition = `symbol extends keyof typeof Base ? ${JSON.stringify(message)} : never`;
+	return writer
+		.map(
+			`(undefined as unknown as (${schemaless ? `unknown extends Input ? ${condition} : never` : condition})) satisfies never;`,
+			0,
+			0,
+			SpanMapKind.Atom,
+		)
+		.write('\n');
+};
+
+const layerModule = (generator: Generator, value: unknown, file: string, base: string) => {
 	const statements = new Writer();
 
 	const visit = (object: Record<string, unknown>, path: Path, target: string): boolean => {
@@ -521,31 +521,87 @@ const layerModule = (generator: Generator, value: unknown, specifier: string) =>
 		generator.mapped(statements, 'satisfies', [], 'value', SpanMapKind.Atom).write(' Override<Config>;\n');
 	}
 
-	const writer = new Writer()
-		.write('import type Base from ')
-		.map(JSON.stringify(specifier), 0, 0, SpanMapKind.Atom)
-		.write(';\n\ntype Config = typeof Base;\n');
-	if (statements.text !== '') {
-		writer.write(
-			'type Override<T> = T extends readonly unknown[]\n\t? T\n\t: T extends object\n\t\t? [keyof T] extends [never]\n\t\t\t? { readonly [key: string]: never }\n\t\t\t: { readonly [K in keyof T]?: Override<T[K]> }\n\t\t: T;\n',
-		);
-	}
+	const writer = baseImport(new Writer(), importSpecifier(file, base)).write('\ntype Config = typeof Base;\n');
+	if (statements.text !== '') writer.write(overrideType);
 	if (usesAt) writer.write('type At<T, K> = T extends object ? (K extends keyof T ? T[K] : any) : any;\n');
-	if (statements.text !== '') writer.write('\n').append(statements);
+	missingBase(writer.write('\n'), file, base, false);
+	if (statements.text !== '') writer.append(statements);
 	return writer.write('\ndeclare const config: Config;\nexport default config;\n');
 };
 
-const contractLayerModule = (generator: Generator, value: unknown, specifier: string, contractSpecifier: string) => {
+/**
+ * The start of a module whose base file has a contract. `Contract` is the schema's input type. A contract without a schema
+ * keeps the type the file would have without one: `inferred` for the base file, and the base file's type for another layer.
+ */
+const contractPrelude = (contract: string, features: ContractFeatures, inferred: Writer | undefined, base?: string) => {
+	const imports = ['ContractInput', 'DeepPartial', 'DeepReadonly'];
+	if (features.names || features.values) imports.unshift('ContractEnvName');
+	if (features.values) imports.splice(1, 0, 'ContractEnvOutput');
+	const writer = new Writer()
+		.write('import type contract from ')
+		.map(JSON.stringify(contract), 0, 0, SpanMapKind.Atom)
+		.write(';\n');
+	if (base !== undefined) baseImport(writer, base);
+	writer.write(
+		`import type { ${imports.join(', ')} } from "tyfigo";\n\ntype Input = ContractInput<typeof contract>;\n`,
+	);
+	if (features.values) {
+		writer.write(
+			'type EnvValue<K extends string, Fallback> = string extends ContractEnvName<typeof contract>\n\t? Fallback\n\t: K extends ContractEnvName<typeof contract>\n\t\t? ContractEnvOutput<typeof contract, K>\n\t\t: never;\n',
+		);
+	}
+	if (features.at) {
+		writer.write(
+			'type At<T, K extends PropertyKey> = T extends object ? K extends keyof T ? T[K] : unknown : unknown;\n',
+		);
+	}
+	writer.write('type Contract = unknown extends Input ? ');
+	if (inferred) writer.append(inferred);
+	else writer.write('typeof Base');
+	return writer.write(' : Input;\n');
+};
+
+const contractStatements = (generator: Generator, value: unknown) => {
+	const statements = new Writer();
+	const visit = (object: Record<string, unknown>, path: Path, target: string) => {
+		for (const [key, item] of Object.entries(object)) {
+			const childPath = [...path, key];
+			statements.write('({ ');
+			generator.key(statements, key, childPath);
+			statements.write(': ').append(generator.value(item, childPath, true));
+			statements.write(` }) satisfies DeepPartial<${target}>;\n`);
+			if (isPlainObject(item)) visit(item, childPath, `At<${target}, ${JSON.stringify(key)}>`);
+		}
+	};
+	if (isPlainObject(value)) visit(value, [], 'Contract');
+	else {
+		statements
+			.write('(')
+			.append(generator.value(value, [], false))
+			.write(') satisfies DeepPartial<Contract>;\n');
+	}
+	return statements;
+};
+
+/**
+ * A module whose base file has a contract. Every layer, the base included, is checked key by key against the contract's input
+ * type, or against the type it would have without a contract when the contract has no schema.
+ */
+const contractModule = (generator: Generator, value: unknown, file: string, contract: string, base?: string) => {
 	const features = contractFeatures(value);
-	const writer = contractPrelude(contractSpecifier, features)
-		.write('import type Base from ')
-		.map(JSON.stringify(specifier), 0, 0, SpanMapKind.Atom)
-		.write(';\n\ntype Config = DeepReadonly<Contract> & typeof Base;\n');
+	const inferred = base === undefined ? generator.type(value, [], '') : undefined;
+	const writer = contractPrelude(
+		contract,
+		features,
+		inferred,
+		base === undefined ? undefined : importSpecifier(file, base),
+	);
+	if (base !== undefined) missingBase(writer.write('\n'), file, base, true);
 	const checks = generator.placeholderChecks(value);
 	const statements = contractStatements(generator, value);
 	if (checks.text !== '') writer.write('\n').append(checks);
 	if (statements.text !== '') writer.write('\n').append(statements);
-	return writer.write('\ndeclare const config: Config;\nexport default config;\n');
+	return writer.write('\ndeclare const config: DeepReadonly<Contract>;\nexport default config;\n');
 };
 
 /**
@@ -566,10 +622,15 @@ export const generateTypes = (path: string, text: string, options: GenerateOptio
 	const parsed = format.parse(text, file);
 	if (parsed.value === undefined) return finish(undefined, parsed.problems);
 
-	const contract =
-		role && options.contract ? { specifier: importSpecifier(file, resolve(options.contract)) } : undefined;
-	const generator = new Generator(text, parsed.positions, format, role !== undefined, contract);
-	if (!role) return finish(baseModule(generator, parsed.value), parsed.problems);
+	if (!role) {
+		return finish(baseModule(new Generator(text, parsed.positions, format, false), parsed.value), parsed.problems);
+	}
+
+	const base = options.base === undefined ? resolve(dirname(file), role.base) : resolve(options.base);
+	const contract = options.contract
+		? { specifier: importSpecifier(file, resolve(options.contract)), base: base === file }
+		: undefined;
+	const generator = new Generator(text, parsed.positions, format, true, contract);
 
 	const syntaxProblems = scanPlaceholders({
 		value: parsed.value,
@@ -577,14 +638,10 @@ export const generateTypes = (path: string, text: string, options: GenerateOptio
 		source: generator.source,
 		file,
 	});
-	const base = options.base === undefined ? resolve(dirname(file), role.base) : resolve(options.base);
-	const writer =
-		base === file
-			? contract
-				? contractBaseModule(generator, parsed.value, contract.specifier)
-				: baseModule(generator, parsed.value)
-			: contract
-				? contractLayerModule(generator, parsed.value, importSpecifier(file, base), contract.specifier)
-				: layerModule(generator, parsed.value, importSpecifier(file, base));
+	const writer = contract
+		? contractModule(generator, parsed.value, file, contract.specifier, base === file ? undefined : base)
+		: base === file
+			? baseModule(generator, parsed.value)
+			: layerModule(generator, parsed.value, file, base);
 	return finish(writer, [...parsed.problems, ...syntaxProblems]);
 };

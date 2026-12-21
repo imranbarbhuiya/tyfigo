@@ -171,8 +171,10 @@ describe.each(cases)('$format.name', ({ format, suffix, base, environment }) => 
 	it('generates local files against the base file', () => {
 		const local = generateTypes(`/project/app.local${suffix}`, environment);
 		const environmentLocal = generateTypes(`/project/app.production.local${suffix}`, environment);
-		expect(local.text).toBe(environmentModule.text);
-		expect(environmentLocal.text).toBe(environmentModule.text);
+		const named = (name: string) =>
+			environmentModule.text.replaceAll(`app.production${suffix} layers on`, `${name}${suffix} layers on`);
+		expect(local.text).toBe(named('app.local'));
+		expect(environmentLocal.text).toBe(named('app.production.local'));
 	});
 });
 
@@ -237,8 +239,9 @@ describe('yaml details', () => {
 		const module = generateTypes('/project/app.production.config.json5', text);
 		expect(module.text).toContain("({ 'my-key': 'no' })");
 		expect(module.text).toContain('({ "port": "x" })');
-		const [baseImport, ...rest] = module.mappings;
+		const [baseImport, baseCheck, ...rest] = module.mappings;
 		expect(baseImport?.[4]).toBe(SpanMapKind.Atom);
+		expect(baseCheck?.[4]).toBe(SpanMapKind.Atom);
 		expect(rest.every(([, , , , kind]) => kind === SpanMapKind.Verbatim)).toBe(true);
 	});
 
@@ -263,7 +266,18 @@ describe('yaml details', () => {
 	it('leaves helpers out of an empty environment file', () => {
 		const module = generateTypes('/project/app.production.config.yaml', '');
 		expect(module.text).toBe(
-			'import type Base from "./app.config.yaml";\n\ntype Config = typeof Base;\n\ndeclare const config: Config;\nexport default config;\n',
+			[
+				'// @ts-ignore The base file may exist only where the app runs.',
+				'import type Base from "./app.config.yaml";',
+				'',
+				'type Config = typeof Base;',
+				'',
+				`(undefined as unknown as (symbol extends keyof typeof Base ? "tyfigo1003: Cannot read app.config.yaml, the base file that app.production.config.yaml layers on. Base file names can't contain dots unless the mapper's contracts option names them." : never)) satisfies never;`,
+				'',
+				'declare const config: Config;',
+				'export default config;',
+				'',
+			].join('\n'),
 		);
 	});
 

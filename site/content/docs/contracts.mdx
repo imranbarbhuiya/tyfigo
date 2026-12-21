@@ -112,6 +112,29 @@ Without `env`, placeholders follow the [inferred typing rules](/docs/placeholder
 - **With a schema**, the merge is lenient: layers may add keys and change kinds, and the schema decides what is valid. An
   optional section can live only in the environment files that need it.
 
+## Without a schema
+
+A contract doesn't need a schema. `tyfigo init` writes one without it when the project has no schema library:
+
+```ts title="config/app.ts"
+import { defineConfig } from 'tyfigo';
+
+export default defineConfig({
+	file: new URL('./app.config.yaml', import.meta.url),
+	environments: ['development', 'test', 'production'],
+});
+```
+
+- The merge is strict, so the base file defines the shape: a layer can only override its keys, with values of the same kind.
+- `load()` and `loadSync()` return the merged value, typed `unknown`: only the config files know its shape.
+- The [content mapper](/docs/type-checking#contracts-without-a-schema) types the files the way it types files without a
+  contract: the base file by its values, and every other layer checked against the base file. A whole-value placeholder of a
+  variable declared in `env` has the type of the variable's output, and one of an undeclared variable has the type of its
+  default (`string` without one).
+- `env` still declares and decodes the variables, and `environments` still limits the environment names.
+
+Add a schema when you want refinements (ranges, URLs, enums), layers that add keys, or a typed `load()`.
+
 ## Where a value came from
 
 The loaded object carries a `ConfigSource` that tells you which file set a value:
@@ -137,7 +160,7 @@ From the command line, [`tyfigo explain server.port`](/docs/cli#tyfigo-explain) 
 | `ContractDefinition<S, E>` | What `defineConfig` takes                                                   |
 | `ContractLoadOptions<I>`   | The options of `load` and `loadSync`                                        |
 | `ContractInput<C>`         | The schema's input type, or `unknown` without a schema                      |
-| `ContractOutput<C>`        | What `load` returns: the schema's output, deep-readonly                     |
+| `ContractOutput<C>`        | What `load` returns: the schema's output, deep-readonly, or `unknown`       |
 | `ContractEnvName<C>`       | The declared variable names, or `string` without `env`                      |
 | `ContractEnvOutput<C, K>`  | What a whole-value placeholder of `K` decodes to, or `string` without `env` |
 | `DeepPartial<T>`           | The type of `overrides`                                                     |

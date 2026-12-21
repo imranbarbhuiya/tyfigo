@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,6 +7,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { configSuffixes, formatExtensions } from '../../src/core/formats/index.ts';
+import { tyfigo as cli } from '../cli/helpers.ts';
 import { makeProject } from '../helpers.ts';
 
 const root = join(import.meta.dirname, '../..');
@@ -32,7 +34,10 @@ afterAll(async () => {
 });
 
 interface ProjectOptions {
-	readonly files?: Record<string, string>;
+	/**
+	 * Files to write over the fixture's. `undefined` leaves a fixture file out.
+	 */
+	readonly files?: Record<string, string | undefined>;
 	readonly mappers?: readonly {
 		package: string;
 		extensions?: readonly string[];
@@ -40,14 +45,19 @@ interface ProjectOptions {
 		options?: Record<string, unknown>;
 	}[];
 	readonly packages?: Record<string, string>;
+	readonly include?: readonly string[];
+	/**
+	 * Runs in the project before tsc, with the project directory.
+	 */
+	readonly setup?: (project: string) => void;
 }
 
 /**
  * Type checks a project with the fixture config files (overridden by `files`) and the built tyfigo package, and returns tsc's
  * exit code and output lines.
  */
-const typeCheck = async ({ files = {}, mappers, packages = {} }: ProjectOptions) => {
-	const project = await makeProject({
+const typeCheck = async ({ files = {}, mappers, packages = {}, include = ['*.ts'], setup }: ProjectOptions) => {
+	const all: Record<string, string | undefined> = {
 		'tsconfig.json': JSON.stringify({
 			compilerOptions: {
 				strict: true,
@@ -58,16 +68,20 @@ const typeCheck = async ({ files = {}, mappers, packages = {} }: ProjectOptions)
 				types: [],
 			},
 			contentMappers: mappers ?? [{ package: 'tyfigo', extensions }],
-			include: ['*.ts'],
+			include,
 		}),
 		'app.config.yaml': await readFile(join(fixtures, 'app.config.yaml'), 'utf8'),
 		'app.production.config.yaml': await readFile(join(fixtures, 'app.production.config.yaml'), 'utf8'),
 		...files,
-	});
+	};
+	const project = await makeProject(
+		Object.fromEntries(Object.entries(all).filter((entry): entry is [string, string] => entry[1] !== undefined)),
+	);
 	await mkdir(join(project, 'node_modules'));
 	for (const [name, target] of Object.entries({ tyfigo, ...packages })) {
 		await symlink(target, join(project, 'node_modules', name), 'dir');
 	}
+	setup?.(project);
 	const result = spawnSync(tsc, ['-p', '.', '--runExternalCode', '--pretty', 'false'], {
 		cwd: project,
 		encoding: 'utf8',
@@ -92,6 +106,25 @@ export default defineConfig({
 
 const usesProduction =
 	"import production from './app.production.config.yaml';\nconst max: number = production.db.pool.max;\nexport { max };\n";
+
+/**
+ * Runs `tyfigo init` in a project.
+ */
+const init = (schema: string) => (project: string) => {
+	const result = cli(['init', '--schema', schema], project);
+	expect(result.status, result.stderr).toBe(0);
+};
+
+/**
+ * A project whose base file is missing, with the contract `app`.
+ */
+const withoutBase = (app: string) => ({
+	'app.ts': app,
+	'app.config.yaml': undefined,
+	'app.production.config.yaml': 'mode: production\nport: 8080\n',
+	'index.ts':
+		"import production from './app.production.config.yaml';\nexport const port: number = production.port;\n",
+});
 
 describe('content mapper', () => {
 	it('uses the package extension defaults with a minimal mapper entry', async () => {
@@ -440,7 +473,7 @@ describe('content mapper', () => {
 		expect(result).toEqual({
 			status: 2,
 			output: [
-				"app.staging.config.toml(1,1): error TS2307: Cannot find module './app.config.toml' or its corresponding type declarations.",
+				`app.staging.config.toml(1,1): error TS1360: Type '"tyfigo1003: Cannot read app.config.toml, the base file that app.staging.config.toml layers on. Base file names can't contain dots unless the mapper's contracts option names them."' does not satisfy the expected type 'never'.`,
 			],
 		});
 	});
@@ -488,5 +521,109 @@ describe('content mapper', () => {
 			"  Types of property 'port' are incompatible.",
 			"    Type 'number' is not assignable to type 'string'.",
 		]);
+	});
+
+	describe('the tyfigo init template', () => {
+		const initMappers = [
+			{ package: 'tyfigo', options: { contracts: { 'config/app.config.yaml': 'config/app.ts' } } },
+		];
+		const usesInit = [
+			"import config from './config/app.config.yaml';",
+			"import production from './config/app.production.config.yaml';",
+			'const port: number = config.server.port;',
+			'const host: string = production.server.host;',
+			'// @ts-expect-error the port is a number',
+			'const wrong: string = config.server.port;',
+			'export { port, host, wrong };',
+			'',
+		].join('\n');
+
+		it('types a contract without a schema like its base file', async () => {
+			const result = await typeCheck({
+				files: { 'index.ts': usesInit },
+				include: ['*.ts', 'config'],
+				mappers: initMappers,
+				setup: init('none'),
+			});
+			expect(result).toEqual({ status: 0, output: [] });
+		});
+
+		it('checks the layers of a contract without a schema against the base file', async () => {
+			const result = await typeCheck({
+				files: { 'index.ts': usesInit },
+				include: ['*.ts', 'config'],
+				mappers: initMappers,
+				setup: (project) => {
+					init('none')(project);
+					writeFileSync(
+						join(project, 'config/app.production.config.yaml'),
+						'server:\n  host: 0.0.0.0\n  hostname: x\nlog:\n  level: 1\n',
+					);
+				},
+			});
+			expect(result.status).toBe(2);
+			expect(result.output).toEqual([
+				expect.stringMatching(
+					/^config\/app\.production\.config\.yaml\(3,3\): error TS2353: .*'hostname' does not exist in type /u,
+				),
+				"config/app.production.config.yaml(5,3): error TS2322: Type 'number' is not assignable to type 'string'.",
+			]);
+		});
+
+		it.each(['zod', 'valibot', 'arktype'])('types the %s template by its schema', async (schema) => {
+			const result = await typeCheck({
+				files: {
+					'index.ts': `${usesInit}// @ts-expect-error the level is one of four names\nexport const level: 'trace' = config.log.level;\n`,
+				},
+				include: ['*.ts', 'config'],
+				mappers: initMappers,
+				packages: { [schema]: join(root, 'node_modules', schema) },
+				setup: init(schema),
+			});
+			expect(result).toEqual({ status: 0, output: [] });
+		});
+	});
+
+	it('types a whole-value placeholder by its default when the contract does not declare the variable', async () => {
+		const result = await typeCheck({
+			files: {
+				'app.ts': contract.replace('\tenv: { PORT: z.coerce.number() },\n', ''),
+				'app.config.yaml': 'mode: development\nport: ${PORT:-3000}\n',
+				'app.production.config.yaml': 'port: ${PORT}\n',
+				'index.ts': "import config from './app.config.yaml';\nexport const port: number = config.port;\n",
+			},
+			include: ['*.ts', '*.yaml'],
+			mappers: [{ package: 'tyfigo', extensions, options: { contracts: { 'app.config.yaml': 'app.ts' } } }],
+			packages: { zod: join(root, 'node_modules/zod') },
+		});
+		expect(result).toEqual({ status: 0, output: [] });
+	});
+
+	describe('a layer whose base file exists only where the app runs', () => {
+		it('is typed by a contract with a schema', async () => {
+			const result = await typeCheck({
+				files: withoutBase(contract),
+				mappers: [{ package: 'tyfigo', extensions, options: { contracts: { 'app.config.yaml': 'app.ts' } } }],
+				packages: { zod: join(root, 'node_modules/zod') },
+			});
+			expect(result).toEqual({ status: 0, output: [] });
+		});
+
+		it('is an error with a contract without a schema', async () => {
+			const result = await typeCheck({
+				files: withoutBase(
+					"import { defineConfig } from 'tyfigo';\nexport default defineConfig({ file: '/srv/app.config.yaml' });\n",
+				),
+				mappers: [{ package: 'tyfigo', extensions, options: { contracts: { 'app.config.yaml': 'app.ts' } } }],
+			});
+			expect(result).toEqual({
+				status: 2,
+				output: [
+					expect.stringMatching(
+						/^app\.production\.config\.yaml\(1,1\): error TS1360: .*tyfigo1003: Cannot read app\.config\.yaml, the base file that app\.production\.config\.yaml layers on\. A contract without a schema types its layers by the base file\./u,
+					),
+				],
+			});
+		});
 	});
 });

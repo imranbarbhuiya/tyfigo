@@ -133,7 +133,8 @@ type ContractTypes<C extends AnyContract> = NonNullable<C['~types']>;
 export type ContractInput<C extends AnyContract> = ContractTypes<C>['input'];
 
 /**
- * What `load` returns: the schema output, or the merged config without a schema, frozen.
+ * What `load` returns: the schema output, frozen. Without a schema it is `unknown`, because only the config files know the
+ * shape: import the base file with the content mapper for its type, or add a schema.
  */
 export type ContractOutput<C extends AnyContract> = DeepReadonly<ContractTypes<C>['output']>;
 

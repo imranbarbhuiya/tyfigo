@@ -120,6 +120,24 @@ config/app.production.config.yaml(8,5): error TS2322: Type 'string' is not assig
 `port: ${PORT}` is fine: `PORT` decodes to a number. Load the config through the contract (`contract.load()`) to get the
 validated output; a direct import of the file is typed as the schema's input.
 
+A whole-value placeholder of a variable the contract doesn't declare is typed by its default, as without a contract:
+`port: ${PORT:-3000}` is a number, and `${PORT}` with no default is a string.
+
+### Contracts without a schema
+
+A contract without a schema keeps the [typing of a file without a contract](#without-a-contract): the base file is typed by its
+values, and every other layer is checked against the base file with the strict rules. The contract adds its checks of
+placeholder names, and a whole-value placeholder of a variable declared in `env` has the type of the variable's output.
+
+### A base file that only exists where the app runs
+
+A contract with a schema types every layer without the base file, so `app.production.config.yaml` is checked even when
+`app.config.yaml` only exists in the [mounted directory](/docs/deploy). Without a schema, a layer needs its base file:
+
+```txt
+config/app.production.config.yaml(1,1): error TS1360: Type '"tyfigo1003: Cannot read app.config.yaml, the base file that app.production.config.yaml layers on. A contract without a schema types its layers by the base file."' does not satisfy the expected type 'never'.
+```
+
 ## Without a contract
 
 A config file without a contract is typed from its base file. Values are widened, everything is `readonly`, and arrays become
