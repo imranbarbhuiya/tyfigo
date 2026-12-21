@@ -6,10 +6,9 @@ import { z } from 'zod';
 
 import { processEnv } from '../../src/core/env.ts';
 import { ConfigModuleError, ConfigValidationError, defineConfig } from '../../src/index.ts';
-import { configSource } from '../../src/runtime/source.ts';
+import { getConfigSource } from '../../src/runtime/source.ts';
 import { makeProject } from '../helpers.ts';
 
-import type { ConfigSource } from '../../src/index.ts';
 import type { StandardSchemaV1 } from '@standard-schema/spec';
 
 const secret = 'sentinel-secret-93be10';
@@ -73,7 +72,7 @@ describe('defineConfig', () => {
 		});
 		expect(Object.isFrozen(config)).toBe(true);
 		expect(Object.isFrozen((config as { tags: string[] }).tags)).toBe(true);
-		const source = (config as { [configSource]?: ConfigSource })[configSource];
+		const source = getConfigSource(config);
 		expect(source?.environment).toBe('production');
 		expect(source?.layers).toEqual([
 			join(root, 'config/app.config.yaml'),
@@ -240,7 +239,7 @@ describe('schemas', () => {
 		expect(config.extra).toBe(false);
 		expect(config.server.port).toBe(3_000);
 		expect(Object.isFrozen(config.server)).toBe(true);
-		expect((config as { [configSource]?: ConfigSource })[configSource]?.file).toBe(contract.file);
+		expect(getConfigSource(config)?.file).toBe(contract.file);
 	});
 
 	it('redacts substituted values in schema issues', async () => {
@@ -339,6 +338,15 @@ describe('schemas', () => {
 				location: 'overrides.server.port',
 			},
 		]);
+	});
+
+	it('keeps the source of a schema output that is already frozen', async () => {
+		const root = await makeProject(files);
+		const file = join(root, 'config/app.config.yaml');
+		const schema = z.object({ name: z.string() }).transform((value) => Object.freeze({ ...value }));
+		const config = defineConfig({ file, schema }).loadSync({ env: {}, envFiles: false });
+		expect(Object.isFrozen(config)).toBe(true);
+		expect(getConfigSource(config)?.position(['name'])).toEqual({ file, line: 1, column: 7 });
 	});
 
 	it('allows asynchronous schemas only in load', async () => {

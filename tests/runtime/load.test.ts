@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { configSource, getConfigSource, load } from '../../src/runtime/index.ts';
+import { getConfigSource, load } from '../../src/runtime/index.ts';
 import { makeProject } from '../helpers.ts';
 
 import type { ConfigModuleError } from '../../src/runtime/index.ts';
@@ -64,7 +64,7 @@ describe('load (server)', () => {
 		expect(Object.keys(config)).toEqual(['port', 'db', 'name']);
 
 		const source = getConfigSource(config);
-		expect(source).toBe((config as { [configSource]: unknown })[configSource]);
+		expect(Object.getOwnPropertySymbols(config)).toEqual([]);
 		expect(source?.file).toBe(file);
 		expect(source?.environment).toBe('production');
 		expect(source?.layers).toEqual([file, join(root, 'config/app.production.config.yaml')]);

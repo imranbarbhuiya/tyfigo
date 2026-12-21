@@ -5,7 +5,7 @@ import { evaluate, runAsync, runSync } from './evaluate.ts';
 
 import { toStandardSchema } from '../effect/standard.ts';
 import { ConfigModuleError, deepFreeze, sourceOf } from '../runtime/resolve.ts';
-import { configSource } from '../runtime/source.ts';
+import { setConfigSource } from '../runtime/source.ts';
 import { validationOutput } from '../schema.ts';
 
 import type { ConfigSchema } from '../schema.ts';
@@ -26,9 +26,7 @@ function* load(contract: ContractData, options: ContractLoadOptions = {}): Steps
 			validation,
 		);
 	}
-	if (typeof output === 'object' && output !== null && !Object.isFrozen(output)) {
-		Object.defineProperty(output, configSource, { value: source });
-	}
+	setConfigSource(output, source);
 	return deepFreeze(output);
 }
 

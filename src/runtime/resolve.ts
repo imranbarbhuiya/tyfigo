@@ -1,7 +1,7 @@
 import { basename, join } from 'node:path';
 import process from 'node:process';
 
-import { configSource } from './source.ts';
+import { setConfigSource } from './source.ts';
 
 import {
 	formatProblems,
@@ -88,9 +88,7 @@ const toModule = (result: ResolvedConfig): unknown => {
 		throw new ConfigModuleError(result.file, result.problems);
 	}
 
-	if (typeof result.value === 'object' && result.value !== null) {
-		Object.defineProperty(result.value, configSource, { value: sourceOf(result) });
-	}
+	setConfigSource(result.value, sourceOf(result));
 	return deepFreeze(result.value);
 };
 

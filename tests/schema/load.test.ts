@@ -8,26 +8,29 @@ import { validationError } from './helpers.ts';
 
 import { ConfigValidationError, loadConfig, loadConfigAsync, loadEnv, loadEnvAsync } from '../../src/index.ts';
 import { resolveConfigModule } from '../../src/runtime/resolve.ts';
+import { setConfigSource } from '../../src/runtime/source.ts';
 import { makeProject } from '../helpers.ts';
+
+import type { ConfigSource } from '../../src/index.ts';
 
 const file = '/project/app.config.yaml';
 
-const withSource = <T extends object>(value: T, positions: Record<string, readonly [number, number]>): T =>
-	Object.defineProperty(value, Symbol.for('tyfigo.source'), {
-		value: {
-			file,
-			environment: undefined,
-			layers: [file],
-			envFiles: [],
-			position: (path: readonly (string | number)[]) => {
-				for (let depth = path.length; depth >= 0; depth--) {
-					const position = positions[JSON.stringify(path.slice(0, depth))];
-					if (position) return { file, line: position[0], column: position[1] };
-				}
-				return undefined;
-			},
+const withSource = <T extends object>(value: T, positions: Record<string, readonly [number, number]>): T => {
+	setConfigSource(value, {
+		file,
+		environment: undefined,
+		layers: [file],
+		envFiles: [],
+		position: (path: readonly (string | number)[]) => {
+			for (let depth = path.length; depth >= 0; depth--) {
+				const position = positions[JSON.stringify(path.slice(0, depth))];
+				if (position) return { file, line: position[0], column: position[1] };
+			}
+			return undefined;
 		},
 	});
+	return value;
+};
 
 const schema = z.object({ server: z.object({ port: z.number().min(1), host: z.string() }) });
 
@@ -73,9 +76,9 @@ describe('loadConfig', () => {
 	});
 
 	it('ignores a malformed source', () => {
-		const config = Object.defineProperty({ server: { port: 0, host: 'a' } }, Symbol.for('tyfigo.source'), {
-			value: { file: 1 },
-		});
+		const config = { server: { port: 0, host: 'a' } };
+		// Another copy of tyfigo shares the registry, so its sources are checked before use.
+		setConfigSource(config, { file: 1 } as unknown as ConfigSource);
 		const error = validationError(() => loadConfig(config, schema));
 		expect(error.subject).toBe('config');
 		expect(error.issues[0]?.location).toBeUndefined();
