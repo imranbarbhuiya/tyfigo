@@ -1,6 +1,6 @@
 import { isAlias, isMap, isNode, isScalar, isSeq, parseDocument } from 'yaml';
 
-import { defineFormat, ParseContext } from './format.ts';
+import { defineFormat, isStackOverflowMessage, ParseContext } from './format.ts';
 
 import type { Path } from '../positions.ts';
 import type { Format, ParseResult } from './format.ts';
@@ -20,6 +20,10 @@ const parse = (text: string, file = ''): ParseResult => {
 	const context = new ParseContext(text, file);
 	const document = parseDocument(text, { prettyErrors: false });
 	for (const error of document.errors) {
+		if (isStackOverflowMessage(error.message)) {
+			context.reportTooDeep(error.pos);
+			continue;
+		}
 		context.problem(error.pos, error.code === 'DUPLICATE_KEY' ? 'duplicate-key' : 'parse-error', error.message);
 	}
 	if (document.contents === null) {
@@ -64,11 +68,12 @@ const parse = (text: string, file = ''): ParseResult => {
 				const name = String(key.value);
 				if (!context.safeKey(name, keyRange)) continue;
 				const childPath = [...path, name];
+				if (context.tooDeep(childPath.length, keyRange)) break;
 				context.add(childPath, keyRange, nodeRange(text, pair.value as Node | null, keyRange[1]));
 				object[name] = walk(pair.value, childPath);
 			}
 			result = object;
-		} else if (isSeq(target)) {
+		} else if (isSeq(target) && !context.tooDeep(path.length + 1, nodeRange(text, target, 0))) {
 			result = target.items.map((item, index) => {
 				const range = nodeRange(text, item as Node | null, target.range?.[0] ?? 0);
 				const childPath = [...path, index];

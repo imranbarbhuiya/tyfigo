@@ -1,6 +1,6 @@
 import { getStaticJSONValue, parseJSON, tokenize } from 'jsonc-eslint-parser';
 
-import { defineFormat, ParseContext } from './format.ts';
+import { defineFormat, isStackOverflowMessage, ParseContext } from './format.ts';
 
 import type { Path } from '../positions.ts';
 import type { Format, ParseResult } from './format.ts';
@@ -11,6 +11,8 @@ const syntax = { jsonSyntax: 'JSON5' } as const;
 const keyName = (key: AST.JSONProperty['key']) => (key.type === 'JSONIdentifier' ? key.name : String(key.value));
 
 const walk = (context: ParseContext, node: AST.JSONExpression, path: Path): unknown => {
+	const isCollection = node.type === 'JSONObjectExpression' || node.type === 'JSONArrayExpression';
+	if (isCollection && context.tooDeep(path.length + 1, node.range)) return undefined;
 	if (node.type === 'JSONObjectExpression') {
 		const result: Record<string, unknown> = {};
 		for (const property of node.properties) {
@@ -58,7 +60,8 @@ const parse = (text: string, file = ''): ParseResult => {
 		program = parseJSON(text, syntax);
 	} catch (error) {
 		const { index = 0, message } = error as Error & { index?: number };
-		context.problem([index, index + 1], 'parse-error', message);
+		if (isStackOverflowMessage(message)) context.reportTooDeep([index, index + 1]);
+		else context.problem([index, index + 1], 'parse-error', message);
 		return context.result(undefined);
 	}
 

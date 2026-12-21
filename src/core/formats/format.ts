@@ -31,12 +31,40 @@ export const maxFileBytes = 1_024 * 1_024;
 
 export const tooLarge = (file: string) => fileProblem(file, 'file-too-large', 'File exceeds the 1 MiB limit');
 
+/**
+ * The deepest nesting a config file may have. Deeper files are a `too-deep` problem, so a small file can't make parsing,
+ * merging or type generation slow or overflow the stack.
+ */
+export const maxDepth = 64;
+
+const tooDeepMessage = `Nesting is deeper than ${maxDepth} levels`;
+
+/**
+ * Whether a parser library's message says it ran out of stack, which only deep nesting does to a file under 1 MiB.
+ */
+export const isStackOverflowMessage = (message: string): boolean =>
+	/call stack|stack space|stack overflow/iu.test(message);
+
+const isStackOverflow = (error: unknown) => error instanceof RangeError && isStackOverflowMessage(error.message);
+
 export const defineFormat = (format: Format): Format => ({
 	...format,
-	parse: (text, file = '') =>
-		Buffer.byteLength(text) > maxFileBytes
-			? { value: undefined, positions: new Map(), problems: [tooLarge(file)] }
-			: format.parse(text, file),
+	parse: (text, file = '') => {
+		if (Buffer.byteLength(text) > maxFileBytes) {
+			return { value: undefined, positions: new Map(), problems: [tooLarge(file)] };
+		}
+		try {
+			return format.parse(text, file);
+		} catch (error) {
+			// A parser library recursed past the stack before tyfigo could count the depth.
+			if (!isStackOverflow(error)) throw error;
+			return {
+				value: undefined,
+				positions: new Map(),
+				problems: [fileProblem(file, 'too-deep', tooDeepMessage)],
+			};
+		}
+	},
 });
 
 export const isUnsafeKey = (key: string) => key === '__proto__' || key === 'constructor' || key === 'prototype';
@@ -46,6 +74,7 @@ export class ParseContext {
 	readonly file: string;
 	readonly positions = new Map<string, Span>();
 	readonly problems: Problem[] = [];
+	#tooDeep = false;
 
 	constructor(text: string, file: string) {
 		this.source = new SourceIndex(text);
@@ -77,8 +106,26 @@ export class ParseContext {
 		return false;
 	}
 
+	/**
+	 * Whether a value at `depth` (the length of its path) is nested too deeply to read. The first such value is a `too-deep`
+	 * problem at `range`, and the file has no value.
+	 */
+	tooDeep(depth: number, range: readonly [number, number]): boolean {
+		if (depth <= maxDepth) return false;
+		this.reportTooDeep(range);
+		return true;
+	}
+
+	/**
+	 * Reports that the file is nested too deeply, once.
+	 */
+	reportTooDeep(range: readonly [number, number]) {
+		if (!this.#tooDeep) this.problem(range, 'too-deep', tooDeepMessage);
+		this.#tooDeep = true;
+	}
+
 	result(value: unknown): ParseResult {
-		return { value, positions: this.positions, problems: this.problems };
+		return { value: this.#tooDeep ? undefined : value, positions: this.positions, problems: this.problems };
 	}
 }
 

@@ -53,6 +53,7 @@ class XmlWalker {
 	 * and child elements, where a repeated child element becomes an array.
 	 */
 	element(element: XmlElement, path: Path, key: (tag: StartTag) => Range): unknown {
+		if (this.context.tooDeep(path.length, [element.start, element.end])) return undefined;
 		const tag = startTag(this.text, element);
 		const children = element.children.filter((child) => child instanceof XmlElement);
 		const texts = element.children.filter(

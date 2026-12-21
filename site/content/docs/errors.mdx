@@ -28,6 +28,7 @@ messages show `[redacted]` where a substituted value would appear.
 | `unsafe-key`           | `tyfigo1012` (TS1360) | A key named `__proto__`, `constructor` or `prototype`. The key is skipped                               |
 | `cyclic-value`         | `tyfigo1013` (TS1360) | A YAML alias refers to a node that contains it, or an `overrides` object contains itself                |
 | `file-too-large`       | `tyfigo1014` (TS1360) | A config or `.env` file is larger than 1 MiB                                                            |
+| `too-deep`             | `tyfigo1020` (TS1360) | A config file nests values deeper than 64 levels                                                        |
 | `invalid-environment`  |                       | The environment name doesn't match `/^[A-Za-z0-9][A-Za-z0-9_-]*$/`                                      |
 | `config-dir-not-found` |                       | `TYFIGO_CONFIG_DIR` (or the `dir` option) names a directory that doesn't exist ([Deploy](/docs/deploy)) |
 | `unknown-variable`     | `TS1360`              | A contract declares `env`, and a placeholder names a variable that isn't in it                          |

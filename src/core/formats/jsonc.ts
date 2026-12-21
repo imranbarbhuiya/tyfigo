@@ -16,6 +16,9 @@ const errorMessage = (error: ParseError) => {
 };
 
 const walk = (context: ParseContext, node: Node, path: Path): unknown => {
+	if ((node.type === 'object' || node.type === 'array') && context.tooDeep(path.length + 1, nodeRange(node))) {
+		return undefined;
+	}
 	if (node.type === 'object') {
 		const result: Record<string, unknown> = {};
 		for (const property of node.children ?? []) {

@@ -132,6 +132,7 @@ class PropertiesParser {
 			else parts.at(-1)!.push(char);
 		}
 		const segments = parts.some((part) => part.length === 0) ? [key] : parts;
+		if (this.context.tooDeep(segments.length, rangeOf(key, 0))) return;
 
 		let target = this.root;
 		const path: string[] = [];

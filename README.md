@@ -170,7 +170,7 @@ const config = await contract.load({
 - Problem and validation messages never contain values from environment variables or `.env` files; they show `[redacted]`.
 - Keys named `__proto__`, `constructor` or `prototype` are rejected in every format.
 - Cyclic YAML aliases are rejected, and a file may use at most 100 aliases.
-- Config and `.env` files larger than 1 MiB are rejected.
+- Config and `.env` files larger than 1 MiB, and values nested deeper than 64 levels, are rejected.
 - Environment names must match `/^[A-Za-z0-9][A-Za-z0-9_-]*$/`, so `APP_ENV=../../etc` can't pick a file outside the config
   directory.
 

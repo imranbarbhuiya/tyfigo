@@ -74,6 +74,7 @@ export const diagnosticCodes: Readonly<Record<ProblemCode, number>> = {
 	'unknown-variable': 1_017,
 	'invalid-variable': 1_018,
 	'unknown-environment': 1_019,
+	'too-deep': 1_020,
 };
 
 export interface ConfigFileRole {

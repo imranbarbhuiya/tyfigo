@@ -87,6 +87,11 @@ class IniParser {
 			keys.push(part);
 			from = index + 1;
 		}
+		// A key inside the section is one level deeper.
+		if (this.context.tooDeep(keys.length + 1, [start, close + 1])) {
+			this.#target = undefined;
+			return;
+		}
 
 		let target = this.root;
 		const path: string[] = [];

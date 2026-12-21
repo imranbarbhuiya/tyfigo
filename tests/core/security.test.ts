@@ -70,3 +70,44 @@ it('limits in-memory config by UTF-8 byte length', () => {
 	expect(tooBig.problems).toMatchObject([{ code: 'file-too-large' }]);
 	expect(yaml.parse('#'.repeat(1_024 * 1_024)).problems).toEqual([]);
 });
+
+/**
+ * A document of each format whose deepest value has a path of `depth` keys, with a key or index at every level.
+ */
+const nested: Record<string, (depth: number) => string> = {
+	'.yaml': (depth) => `${'['.repeat(depth)}1${']'.repeat(depth)}`,
+	'.yml': (depth) => Array.from({ length: depth }, (_, level) => `${' '.repeat(level)}a:`).join('\n') + ' 1\n',
+	'.jsonc': (depth) => `${'{"a":'.repeat(depth)}1${'}'.repeat(depth)}`,
+	'.json5': (depth) => `${'['.repeat(depth)}1${']'.repeat(depth)}`,
+	'.toml': (depth) => `${Array.from({ length: depth }, () => 'a').join('.')} = 1\n`,
+	'.ini': (depth) => `[${Array.from({ length: depth - 1 }, () => 'a').join('.')}]\nkey = 1\n`,
+	'.properties': (depth) => `${Array.from({ length: depth }, () => 'a').join('.')} = 1\n`,
+	'.xml': (depth) => `${'<a>'.repeat(depth)}1${'</a>'.repeat(depth)}`,
+};
+
+describe.each(Object.entries(formatExtensions))('nesting in %s', (extension, format) => {
+	it('reads 64 levels', () => {
+		const result = format.parse(nested[extension]!(64));
+		expect(result.problems).toEqual([]);
+		expect(result.value).toBeDefined();
+	});
+
+	// Block YAML indents every level, so 1 MiB holds about 1,400 levels.
+	const depths = extension === '.yml' ? [65, 1_400] : [65, 3_000, 100_000];
+	it.each(depths)('reports %i levels as too-deep without throwing', (depth) => {
+		const started = performance.now();
+		const result = format.parse(nested[extension]!(depth));
+		expect(performance.now() - started).toBeLessThan(2_000);
+		expect(result.value).toBeUndefined();
+		expect(result.problems).toMatchObject([{ code: 'too-deep', message: 'Nesting is deeper than 64 levels' }]);
+	});
+});
+
+it('reports deeply nested TOML arrays and tables', () => {
+	for (const text of [
+		`a = ${'['.repeat(100)}1${']'.repeat(100)}`,
+		`[${Array.from({ length: 65 }, () => 'a').join('.')}]`,
+	]) {
+		expect(toml.parse(text).problems).toMatchObject([{ code: 'too-deep' }]);
+	}
+});

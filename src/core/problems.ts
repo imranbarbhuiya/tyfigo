@@ -4,6 +4,7 @@ export type ProblemCode =
 	| 'unsafe-key'
 	| 'cyclic-value'
 	| 'file-too-large'
+	| 'too-deep'
 	| 'invalid-environment'
 	| 'config-dir-not-found'
 	| 'parse-error'

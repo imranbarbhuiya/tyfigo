@@ -1,6 +1,6 @@
 import { parseTOML } from 'toml-eslint-parser';
 
-import { defineFormat, ParseContext } from './format.ts';
+import { defineFormat, isStackOverflowMessage, ParseContext } from './format.ts';
 
 import { pathKey } from '../positions.ts';
 
@@ -28,6 +28,7 @@ class TomlWalker {
 	}
 
 	table(table: AST.TOMLTable) {
+		if (this.context.tooDeep(table.resolvedKey.length, table.key.range)) return;
 		const parts = table.key.keys;
 		let target = this.root;
 		const path: (string | number)[] = [];
@@ -57,6 +58,7 @@ class TomlWalker {
 	}
 
 	keyValue(keyValue: AST.TOMLKeyValue, base: Path, target = this.root) {
+		if (this.context.tooDeep(base.length + keyValue.key.keys.length, keyValue.key.range)) return;
 		const path = [...base];
 		for (const [index, part] of keyValue.key.keys.entries()) {
 			const name = keyName(part);
@@ -81,6 +83,7 @@ class TomlWalker {
 			return result;
 		}
 		if (node.type === 'TOMLArray') {
+			if (this.context.tooDeep(path.length + 1, node.range)) return undefined;
 			return node.elements.map((item, index) => {
 				const childPath = [...path, index];
 				this.context.add(childPath, item.range, item.range);
@@ -98,6 +101,10 @@ const parse = (text: string, file = ''): ParseResult => {
 		program = parseTOML(text);
 	} catch (error) {
 		const { index = 0, message } = error as Error & { index?: number };
+		if (isStackOverflowMessage(message)) {
+			context.reportTooDeep([index, index + 1]);
+			return context.result(undefined);
+		}
 		context.problem(
 			[index, index + 1],
 			message.startsWith('Defining a key multiple times') ? 'duplicate-key' : 'parse-error',
