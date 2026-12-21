@@ -109,7 +109,11 @@ describe.each([
 		expect(client).not.toContain('local-server');
 
 		const server = await readTree(join(fixture, '.next/server'));
-		expect(server).toContain('resolveBundledConfigModule');
+		expect(server).toContain('server.production.config.yaml');
+		expect(server).toContain('server.staging.config.yaml');
+		expect(server).toContain('${SECRET}');
+		expect(server).not.toContain('local-server');
+		expect(server).not.toContain('server.local.config.yaml');
 		expect(server).not.toContain(JSON.stringify(join(fixture, 'server.config.yaml')));
 	});
 
