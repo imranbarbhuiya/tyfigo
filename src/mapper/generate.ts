@@ -67,6 +67,9 @@ export const diagnosticCodes: Readonly<Record<ProblemCode, number>> = {
 	'file-too-large': 1_014,
 	'invalid-environment': 1_015,
 	'config-dir-not-found': 1_016,
+	'unknown-variable': 1_017,
+	'invalid-variable': 1_018,
+	'unknown-environment': 1_019,
 };
 
 export interface ConfigFileRole {

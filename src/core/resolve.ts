@@ -15,6 +15,7 @@ import type { EnvOptions, EnvVariables } from './env.ts';
 import type { Format } from './formats/index.ts';
 import type { LayerFile } from './layers.ts';
 import type { LocatedSpan, MergeLayer } from './merge.ts';
+import type { PlaceholderHooks } from './placeholders.ts';
 import type { Path, Span } from './positions.ts';
 import type { Problem } from './problems.ts';
 import type { Redact } from './redact.ts';
@@ -239,13 +240,17 @@ const prepare = (
 export const prepareConfig = (path: string, options: ResolveOptions = {}): MergedConfig =>
 	prepare(resolve(path), options);
 
-export const resolveMerged = (merged: MergedConfig): ResolvedConfig => {
+/**
+ * Substitute placeholders in the merged value. `hooks` let a contract decode declared variables or leave unset ones unresolved.
+ */
+export const resolveMerged = (merged: MergedConfig, hooks: PlaceholderHooks = {}): ResolvedConfig => {
 	const { variables, sampleAt, sourceAt, ...result } = merged;
 	const substitutions = new Set<string>();
 	const base = merged.layers[0];
 	if (base && merged.format && merged.value !== undefined) {
 		const resolved = resolvePlaceholders({
 			...base,
+			...hooks,
 			value: merged.value,
 			sourceAt,
 			format: merged.format,

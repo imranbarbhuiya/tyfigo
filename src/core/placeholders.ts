@@ -13,7 +13,7 @@ export interface PlaceholderSource {
 	readonly file: string;
 }
 
-export interface PlaceholderInput extends PlaceholderSource {
+export interface PlaceholderInput extends PlaceholderSource, PlaceholderHooks {
 	readonly format: Format;
 	/**
 	 * Select the winning file for a merged value. Each input layer has already been syntax checked.
@@ -28,6 +28,27 @@ export interface PlaceholderInput extends PlaceholderSource {
 	 * when it has none.
 	 */
 	readonly baseValueAt?: ((path: Path) => unknown) | undefined;
+}
+
+/**
+ * How a contract takes part in placeholder resolution.
+ */
+export interface PlaceholderHooks {
+	/**
+	 * The variables a contract declares. Any other placeholder name is an `unknown-variable` problem. A whole-value placeholder of a
+	 * declared variable keeps its resolved string, skips type conversion and is passed to `decode`.
+	 */
+	readonly declared?:
+		| {
+				readonly names: ReadonlySet<string>;
+				readonly decode: (path: Path, name: string, text: string) => void;
+		  }
+		| undefined;
+	/**
+	 * When given, an unset variable without a default leaves its placeholder in place and reports the path here instead of
+	 * being a `missing-variable` problem.
+	 */
+	readonly onUnresolved?: ((path: Path) => void) | undefined;
 }
 
 export interface PlaceholderResult {
@@ -86,6 +107,20 @@ const reportAt = (
 		);
 	}
 };
+
+export interface PlaceholderReference {
+	readonly name: string;
+	readonly operator: ':-' | ':?' | undefined;
+	readonly argument: string | undefined;
+}
+
+/**
+ * The valid placeholders in a string, in order. `$${` escapes are skipped.
+ */
+export const placeholderReferences = (text: string): PlaceholderReference[] =>
+	[...text.matchAll(placeholderPattern)].flatMap(([, name, operator, argument]) =>
+		name === undefined ? [] : [{ name, operator: operator as PlaceholderReference['operator'], argument }],
+	);
 
 export const isWholePlaceholder = (value: unknown): value is string =>
 	typeof value === 'string' && wholeValuePattern.test(value);
@@ -177,6 +212,7 @@ export const resolvePlaceholders = (input: PlaceholderInput): PlaceholderResult 
 
 	const resolveString = (text: string, path: Path): unknown => {
 		const reported = problems.length;
+		const unresolved: string[] = [];
 		const occurrences = new Map<string, number>();
 		const resolved = text.replaceAll(
 			placeholderPattern,
@@ -196,9 +232,24 @@ export const resolvePlaceholders = (input: PlaceholderInput): PlaceholderResult 
 					return raw;
 				}
 
+				if (input.declared && !input.declared.names.has(name)) {
+					report(
+						path,
+						raw,
+						occurrence,
+						'unknown-variable',
+						`Environment variable '${name}' is not declared in the contract's env`,
+					);
+					return raw;
+				}
+
 				const variable = Object.hasOwn(input.variables, name) ? input.variables[name] : undefined;
 				const isEmpty = variable === undefined || variable === '';
 				if (operator === ':-' && isEmpty) return argument ?? '';
+				if (input.onUnresolved && (operator === ':?' ? isEmpty : variable === undefined)) {
+					unresolved.push(name);
+					return raw;
+				}
 				if (operator === ':?' && isEmpty) {
 					report(
 						path,
@@ -219,8 +270,19 @@ export const resolvePlaceholders = (input: PlaceholderInput): PlaceholderResult 
 				return variable;
 			},
 		);
+		if (unresolved.length > 0) {
+			input.onUnresolved?.(path);
+			return resolved;
+		}
 		const whole = wholeValuePattern.exec(text);
-		return whole ? convert(whole, resolved, path, problems.length > reported) : resolved;
+		if (!whole) return resolved;
+		const failed = problems.length > reported;
+		const [, name = ''] = whole;
+		if (!failed && input.declared?.names.has(name)) {
+			input.declared.decode(path, name, resolved);
+			return resolved;
+		}
+		return convert(whole, resolved, path, failed);
 	};
 
 	const visit = (value: unknown, path: Path): unknown => {

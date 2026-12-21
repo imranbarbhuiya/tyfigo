@@ -122,7 +122,7 @@ export const validationIssues = (result: StandardSchemaV1.Result<unknown>, optio
 	return issues;
 };
 
-const output = <T>(result: StandardSchemaV1.Result<T>, options: ValidateOptions): T => {
+export const validationOutput = <T>(result: StandardSchemaV1.Result<T>, options: ValidateOptions): T => {
 	const issues = validationIssues(result, options);
 	if (result.issues || issues.length > 0) throw new ConfigValidationError(options.subject, issues);
 	return result.value;
@@ -151,14 +151,14 @@ export const validateSync = <T>(schema: StandardSchemaV1<unknown, T>, value: unk
 		void result.catch(() => undefined);
 		throw new TypeError(`The schema for the ${options.subject} validates asynchronously. Use the async loader.`);
 	}
-	return output(result, options);
+	return validationOutput(result, options);
 };
 
 export const validateAsync = async <T>(
 	schema: StandardSchemaV1<unknown, T>,
 	value: unknown,
 	options: ValidateOptions,
-): Promise<T> => output(await validateStandard(schema, value, options), options);
+): Promise<T> => validationOutput(await validateStandard(schema, value, options), options);
 
 export interface LoadEnvOptions extends EnvOptions {
 	/**
