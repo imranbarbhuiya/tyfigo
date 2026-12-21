@@ -142,6 +142,18 @@ const dotted = (index: string, include = ['*.ts', '*.yaml']) =>
 		packages: { zod: join(root, 'node_modules/zod') },
 	});
 
+/**
+ * Type checks `text` as the production layer of a base file without a contract.
+ */
+const uncontractedLayer = (text: string) =>
+	typeCheck({
+		files: {
+			'app.config.yaml': 'name: api\nport: 3000\ndebug: false\ndb:\n  pool:\n    max: 5\n',
+			'app.production.config.yaml': text,
+			'index.ts': "import config from './app.production.config.yaml';\nexport { config };\n",
+		},
+	});
+
 describe('content mapper', () => {
 	it('uses the package extension defaults with a minimal mapper entry', async () => {
 		const result = await typeCheck({
@@ -670,6 +682,23 @@ describe('content mapper', () => {
 				/^app\.production\.config\.yaml\(1,1\): error TS2322: Type 'string' is not assignable to type /u,
 			),
 		]);
+	});
+
+	it('checks a default in a layer without a contract against the base value', async () => {
+		// A string base keeps the text, so any default works there.
+		const valid =
+			'name: ${NAME:-123}\nport: ${PORT:-8080}\ndebug: ${DEBUG:-true}\ndb:\n  pool:\n    max: ${MAX:-20}\n';
+		expect(await uncontractedLayer(valid)).toEqual({ status: 0, output: [] });
+		expect(
+			await uncontractedLayer('port: ${PORT:-abc}\ndebug: ${DEBUG:-1}\ndb:\n  pool:\n    max: ${MAX:-x}\n'),
+		).toEqual({
+			status: 2,
+			output: [
+				"app.production.config.yaml(1,1): error TS2322: Type 'string' is not assignable to type 'number'.",
+				"app.production.config.yaml(2,1): error TS2322: Type 'number' is not assignable to type 'boolean | undefined'.",
+				"app.production.config.yaml(5,5): error TS2322: Type 'string' is not assignable to type 'number'.",
+			],
+		});
 	});
 
 	describe('a layer whose base file exists only where the app runs', () => {

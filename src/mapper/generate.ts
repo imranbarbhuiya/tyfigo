@@ -220,6 +220,10 @@ class Generator {
 	readonly format: Format;
 	readonly placeholders: boolean;
 	readonly contract: ContractContext | undefined;
+	/**
+	 * Whether a layer value used `Defaulted`, which `layerModule` then declares.
+	 */
+	defaulted = false;
 
 	constructor(
 		text: string,
@@ -376,10 +380,18 @@ class Generator {
 
 		if (typeof value === 'string' && wholePlaceholder.test(value)) {
 			const match = wholePlaceholderWithName.exec(value);
-			const text =
-				this.contract && !this.contract.base && match?.[2] === ':-'
-					? `(undefined as unknown as ${this.placeholderType(value)})`
-					: '(undefined as never)';
+			let text = '(undefined as never)';
+			if (match?.[2] === ':-' && this.contract && !this.contract.base) {
+				text = `(undefined as unknown as ${this.placeholderType(value)})`;
+			} else if (match?.[2] === ':-' && !this.contract) {
+				// Without a contract, a layer's placeholder reads as the type of the base value at its path.
+				this.defaulted = true;
+				const target = path.reduce<string>(
+					(type, segment) => `At<${type}, ${JSON.stringify(segment)}>`,
+					'Config',
+				);
+				text = `(undefined as unknown as Defaulted<${target}, ${this.placeholderType(value)}>)`;
+			}
 			return this.mapped(writer, text, path, 'value');
 		}
 
@@ -559,8 +571,8 @@ const layerModule = (generator: Generator, value: unknown, file: string, base: s
 		return nested;
 	};
 
-	let usesAt = false;
-	if (isPlainObject(value)) usesAt = visit(value, [], 'Config');
+	let nested = false;
+	if (isPlainObject(value)) nested = visit(value, [], 'Config');
 	else {
 		statements.write('(').append(generator.value(value, [], false));
 		statements.write(') ');
@@ -569,7 +581,11 @@ const layerModule = (generator: Generator, value: unknown, file: string, base: s
 
 	const writer = baseImport(new Writer(), importSpecifier(file, base)).write('\ntype Config = Base;\n');
 	if (statements.text !== '') writer.write(overrideType);
-	if (usesAt) writer.write('type At<T, K> = T extends object ? (K extends keyof T ? T[K] : any) : any;\n');
+	if (nested || generator.defaulted) {
+		writer.write('type At<T, K> = T extends object ? (K extends keyof T ? T[K] : any) : any;\n');
+	}
+	// A string base value keeps the placeholder's text, and a null, boolean or number base value needs a default of its kind.
+	if (generator.defaulted) writer.write('type Defaulted<T, D> = string extends T ? string : D;\n');
 	missingBase(writer.write('\n'), file, base, false);
 	if (statements.text !== '') writer.append(statements);
 	return writer.write('\ndeclare const config: Config;\nexport default config;\n');

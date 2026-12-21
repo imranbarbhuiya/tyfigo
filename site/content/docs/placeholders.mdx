@@ -86,7 +86,8 @@ at run time:
 - **In the base file**, it has the type of its default. With `PORT=8080`, `port: ${PORT:-3000}` is the number `8080`. Without
   a default (`${PORT}` or `${PORT:?message}`), it is a string, so `port: ${PORT}` is `'8080'`.
 - **In an environment or local file**, it has the type of the base value it overrides. If `app.config.yaml` has
-  `port: 3000`, `port: ${PORT}` in `app.production.config.yaml` is the number `8080`.
+  `port: 3000`, `port: ${PORT}` in `app.production.config.yaml` is the number `8080`. Its default must read as that type too:
+  tsc reports `port: ${PORT:-abc}` there, as the runtime would. Over a string base value, any default works.
 
 The variable is read with the file's own rules for that type (`true` is a boolean in YAML and TOML), and a value that doesn't
 read as that type is a `placeholder-type` problem. A placeholder inside a longer string stays a string.
