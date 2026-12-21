@@ -230,7 +230,7 @@ describe('schemas', () => {
 
 		const lenient = errorOf(() => defineConfig({ file, env, schema }).loadSync(options));
 		expect(lenient).toBeInstanceOf(ConfigValidationError);
-		expect(lenient.message).toMatch(/production\.config\.yaml:2:9 - server\.host: Invalid input: expected string/u);
+		expect(lenient.message).toMatch(/production\.config\.yaml:2:3 - server\.host: Invalid input: expected string/u);
 	});
 
 	it('validates the decoded value and returns the schema output', async () => {

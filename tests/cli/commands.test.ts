@@ -76,8 +76,8 @@ describe('tyfigo explain', () => {
 		expect(result.stdout).toBe(
 			[
 				'api in config/app.ts (production)',
-				'  merged from  config/app.config.yaml:5',
-				'  merged from  config/app.production.config.yaml:4',
+				'  merged from  config/app.config.yaml:4',
+				'  merged from  config/app.production.config.yaml:3',
 				'  from         object',
 				'  value        {',
 				'                 "key": "[redacted]",',

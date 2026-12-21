@@ -100,10 +100,11 @@ const display = (raw: unknown, resolved: unknown, variables: EnvVariables): unkn
 	return resolved;
 };
 
+// The key's line: an object's value starts at its first child.
 const settersOf = (merged: MergedConfig, path: Path): Setter[] =>
 	merged.layers.flatMap((layer) => {
 		const span = layer.positions.get(pathKey(path));
-		return span ? [{ file: layer.file, line: layer.source.lineColumn(span.valueStart).line }] : [];
+		return span ? [{ file: layer.file, line: layer.source.lineColumn(span.keyStart).line }] : [];
 	});
 
 /**

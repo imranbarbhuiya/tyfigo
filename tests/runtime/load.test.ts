@@ -74,7 +74,9 @@ describe('load (server)', () => {
 			line: 2,
 			column: 9,
 		});
-		expect(source?.position(['db', 'missing'])).toEqual({ file, line: 3, column: 3 });
+		// A path the file doesn't have is located at the key of its nearest ancestor.
+		expect(source?.position(['db', 'missing'])).toEqual({ file, line: 2, column: 1 });
+		expect(source?.position(['db'])).toEqual({ file, line: 2, column: 1 });
 		expect(source?.position(['name'])).toEqual({ file, line: 5, column: 7 });
 	});
 

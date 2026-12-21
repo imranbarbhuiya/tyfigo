@@ -12,7 +12,7 @@ import {
 	selectEnvironment,
 } from '../core/index.ts';
 
-import type { LayerSource, Problem, ResolvedConfig, ResolveOptions } from '../core/index.ts';
+import type { LayerSource, Path, Problem, ResolvedConfig, ResolveOptions } from '../core/index.ts';
 import type { ConfigSource } from './source.ts';
 
 export class ConfigModuleError extends Error {
@@ -37,6 +37,15 @@ export const deepFreeze = <T>(value: T): T => {
 	return value;
 };
 
+const valueAt = (value: unknown, path: Path): unknown =>
+	path.reduce<unknown>(
+		(current, segment) =>
+			typeof current === 'object' && current !== null
+				? (current as Record<string | number, unknown>)[segment]
+				: undefined,
+		value,
+	);
+
 export const sourceOf = (result: ResolvedConfig): ConfigSource => {
 	const indexes = new Map(result.layers.map((layer) => [layer.file, layer.source]));
 
@@ -51,7 +60,12 @@ export const sourceOf = (result: ResolvedConfig): ConfigSource => {
 				const span = result.positions.get(pathKey(path.slice(0, depth)));
 				if (!span) continue;
 				const index = indexes.get(span.file);
-				return index ? { file: span.file, ...index.lineColumn(span.valueStart) } : undefined;
+				if (!index) return undefined;
+				// A scalar is located at its value. An object or array, or the nearest ancestor of a path the file doesn't
+				// have, at its key: its value starts at its first child.
+				const value = valueAt(result.value, path.slice(0, depth));
+				const atKey = depth < path.length || (typeof value === 'object' && value !== null);
+				return { file: span.file, ...index.lineColumn(atKey ? span.keyStart : span.valueStart) };
 			}
 			return undefined;
 		},
