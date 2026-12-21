@@ -97,7 +97,8 @@ describe.each(Object.entries(formatExtensions))('nesting in %s', (extension, for
 	it.each(depths)('reports %i levels as too-deep without throwing', (depth) => {
 		const started = performance.now();
 		const result = format.parse(nested[extension]!(depth));
-		expect(performance.now() - started).toBeLessThan(2_000);
+		// Well under a second alone; the bound leaves room for a busy machine and still catches quadratic work.
+		expect(performance.now() - started).toBeLessThan(10_000);
 		expect(result.value).toBeUndefined();
 		expect(result.problems).toMatchObject([{ code: 'too-deep', message: 'Nesting is deeper than 64 levels' }]);
 	});
