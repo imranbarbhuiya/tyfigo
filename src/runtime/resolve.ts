@@ -33,15 +33,22 @@ export class ConfigModuleError extends Error {
 export type ConfigModuleOptions = ResolveOptions;
 
 /**
+ * Goes on through an object that is already frozen, which a schema transform can return with mutable objects inside it.
+ */
+const freezeAll = (value: unknown, seen: WeakSet<object>) => {
+	if (!(Array.isArray(value) || isPlainObject(value)) || seen.has(value)) return;
+	seen.add(value);
+	Object.freeze(value);
+	for (const item of Object.values(value)) freezeAll(item, seen);
+};
+
+/**
  * Freezes plain objects and arrays all the way down. Any other object, such as a `Date`, a `Map` or a class instance from a
  * schema transform or `overrides`, is left as it is: `Object.freeze` can't stop `setTime()` or `set()`, and the object may
  * belong to the caller.
  */
 export const deepFreeze = <T>(value: T): T => {
-	if ((Array.isArray(value) || isPlainObject(value)) && !Object.isFrozen(value)) {
-		Object.freeze(value);
-		for (const item of Object.values(value)) deepFreeze(item);
-	}
+	freezeAll(value, new WeakSet());
 	return value;
 };
 

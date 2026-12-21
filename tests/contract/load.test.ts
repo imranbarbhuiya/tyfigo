@@ -81,6 +81,18 @@ describe('defineConfig', () => {
 		expect(source?.position(['server', 'host'])).toMatchObject({ line: 2, column: 9 });
 	});
 
+	it('freezes objects inside an object a schema transform froze', async () => {
+		const root = await makeProject(files);
+		const contract = defineConfig({
+			file: join(root, 'config/app.config.yaml'),
+			env,
+			schema: z.unknown().transform(() => Object.freeze({ server: { port: 1 }, tags: [{ name: 'a' }] })),
+		});
+		const config = contract.loadSync({ environment: 'production', env: { PORT: '8080' }, envFiles: false });
+		expect(Object.isFrozen(config.server)).toBe(true);
+		expect(Object.isFrozen(config.tags[0])).toBe(true);
+	});
+
 	it('accepts a file URL and rejects a relative path', async () => {
 		const root = await makeProject(files);
 		const contract = defineConfig({ file: pathToFileURL(join(root, 'config/app.config.yaml')) });
