@@ -95,8 +95,16 @@ export interface ValidateOptions {
 	readonly subject: string;
 	readonly source?: ConfigSource | undefined;
 	readonly redact?: Redact | undefined;
+	/**
+	 * A redactor for the given issues, for when what to redact depends on what they are about. An empty list stands for a thrown
+	 * error. Used when neither `redact` nor `source` is set.
+	 */
+	readonly redactIssues?: ((issues: readonly StandardSchemaV1.Issue[]) => Redact) | undefined;
 	readonly issues?: readonly ConfigIssue[] | undefined;
 }
+
+const redactorFor = (options: ValidateOptions, issues: readonly StandardSchemaV1.Issue[]): Redact | undefined =>
+	options.redact ?? options.source?.redact ?? options.redactIssues?.(issues);
 
 export const configOptions = (value: unknown): ValidateOptions => {
 	const source = configSource(value);
@@ -110,7 +118,7 @@ export const configOptions = (value: unknown): ValidateOptions => {
 
 export const validationIssues = (result: StandardSchemaV1.Result<unknown>, options: ValidateOptions): ConfigIssue[] => {
 	const issues = [...(options.issues ?? [])];
-	const redact = options.redact ?? options.source?.redact;
+	const redact = redactorFor(options, result.issues ?? []);
 	for (const issue of result.issues ?? []) {
 		const path = Array.from(issue.path ?? [], (segment) => (typeof segment === 'object' ? segment.key : segment));
 		issues.push({
@@ -131,7 +139,7 @@ export const validationOutput = <T>(result: StandardSchemaV1.Result<T>, options:
 // Some custom validators throw or reject instead of returning issues.
 export const validateStandard = <T>(schema: StandardSchemaV1<unknown, T>, value: unknown, options: ValidateOptions) => {
 	const protect = (error: unknown): never => {
-		const redact = options.redact ?? options.source?.redact;
+		const redact = redactorFor(options, []);
 		const message = error instanceof Error ? error.message : String(error);
 		const safe = redact?.(message);
 		if (safe !== undefined && safe !== message) throw new Error(safe);

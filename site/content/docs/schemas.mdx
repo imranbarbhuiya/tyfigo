@@ -176,4 +176,6 @@ A plain `Error` subclass, thrown by `loadConfig`, `loadEnv` and a contract's `lo
 `loadEnv`, a `.env` file that can't be read is an issue too.
 
 Issue messages never contain a value that came from an environment variable or a `.env` file: tyfigo replaces each substituted
-value with `[redacted]`.
+value with `[redacted]`. For `loadEnv`, that is the value of the variable an issue is about (every variable's, for an issue
+without a path). A value shorter than 8 characters is replaced only where it is a whole word, so `WORKERS=x` leaves
+`expected` alone.

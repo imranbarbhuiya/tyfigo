@@ -1,6 +1,14 @@
 export type Redact = (message: string) => string;
 
 /**
+ * Values at least this long are redacted wherever they appear. A shorter value is redacted only as a whole token, so a
+ * variable set to `x` can't turn `expected` into `e[redacted]pected`.
+ */
+const minSubstringLength = 8;
+
+const isWordChar = (char: string | undefined) => char !== undefined && /[\p{L}\p{N}_]/u.test(char);
+
+/**
  * Mark ranges in the original message so overlapping secrets and short values
  * cannot expose fragments or rewrite an earlier redaction.
  */
@@ -14,8 +22,12 @@ export const createRedactor = (values: Iterable<string | undefined>): Redact => 
 	return (message) => {
 		const matches: [number, number][] = [];
 		for (const secret of secrets) {
+			const anywhere = secret.length >= minSubstringLength;
 			for (let index = message.indexOf(secret); index !== -1; index = message.indexOf(secret, index + 1)) {
-				matches.push([index, index + secret.length]);
+				const end = index + secret.length;
+				if (anywhere || (!isWordChar(message[index - 1]) && !isWordChar(message[end]))) {
+					matches.push([index, end]);
+				}
 			}
 		}
 		if (!matches.length) return message;

@@ -260,6 +260,23 @@ describe('schemas', () => {
 		expect(error.message).not.toContain(secret);
 	});
 
+	it('redacts a short value only where it is a whole word', async () => {
+		const root = await makeProject({ 'config/app.config.yaml': 'workers: ${WORKERS}\nname: ${NAME}\n' });
+		const contract = defineConfig({
+			file: join(root, 'config/app.config.yaml'),
+			schema: z.object({
+				workers: z.number(),
+				name: z.string().refine(() => false, { error: (issue) => `name ${String(issue.input)} is taken` }),
+			}),
+		});
+		const error = errorOf(() => contract.loadSync({ env: { WORKERS: 'x', NAME: 'ab' }, envFiles: false }));
+		expect(error).toBeInstanceOf(ConfigValidationError);
+		expect((error as ConfigValidationError).issues.map((issue) => issue.message)).toEqual([
+			'Invalid input: expected number, received string',
+			'name [redacted] is taken',
+		]);
+	});
+
 	it('allows asynchronous schemas only in load', async () => {
 		const root = await makeProject(files);
 		const file = join(root, 'config/app.config.yaml');
