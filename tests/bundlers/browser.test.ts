@@ -184,6 +184,14 @@ describe('findNodeOnlyImports', () => {
 		expect(reported('const mod = await import(`tyfigo`);\nmod.loadEnv();')).toEqual([
 			"main.ts:1:19 - loadEnv from 'tyfigo'",
 		]);
+		for (const code of [
+			"import /* c */ ('tyfigo').then((mod) => mod.loadEnv);",
+			"import('tyfigo' /* c */).then((mod) => mod.loadEnv);",
+			"import('tyfigo', { with: {} }).then((mod) => mod.loadEnv);",
+			"require // c\n('tyfigo').loadEnv;",
+		]) {
+			expect(reported(code), code).toHaveLength(1);
+		}
 		expect(reported("const { layerEnv } = require('tyfigo/effect');")).toEqual([
 			"main.ts:1:22 - layerEnv from 'tyfigo/effect'",
 		]);

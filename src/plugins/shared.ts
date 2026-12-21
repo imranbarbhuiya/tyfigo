@@ -49,7 +49,13 @@ const nodeOnlyExports: Readonly<Record<string, readonly string[]>> = {
 
 const tyfigoSource = /\bfrom\s*["'](tyfigo(?:\/effect)?)["']/gu;
 
-const tyfigoDynamicImport = /\b(?:import|require)\s*\(\s*(["'`])(tyfigo(?:\/effect)?)\1\s*\)/gu;
+// Whitespace or comments.
+const gap = String.raw`(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*`;
+
+const tyfigoDynamicImport = new RegExp(
+	String.raw`\b(?:import|require)${gap}\(${gap}(["'\x60])(tyfigo(?:\/effect)?)\1${gap}[,)]`,
+	'gu',
+);
 
 export const tyfigoImportPattern = /["'`]tyfigo(?:\/effect)?["'`]/u;
 
