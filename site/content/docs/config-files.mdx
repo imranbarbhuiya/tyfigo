@@ -71,39 +71,34 @@ Bun loads it with its own loader, Node.js still refuses it, and bundlers handle 
 ### Type checking is opt-in
 
 TypeScript picks a content mapper by extension, and `.config/app.yaml` ends in `.yaml`, not `.config.yaml`. To type it, give
-tyfigo the plain extensions you use in `.config` as well, and include the folder as `.config/*`:
+tyfigo the plain extensions you use in `.config` as well, and include the folder as `.config/**/*`:
 
 ```jsonc title="tsconfig.json"
 {
 	"contentMappers": [
 		{
 			"package": "tyfigo",
-			"extensions": [
-				".config.yaml",
-				".config.yml",
-				".config.toml",
-				".config.jsonc",
-				".config.json5",
-				".config.ini",
-				".config.properties",
-				".config.xml",
-				".yaml",
-			],
+			"extensions": [".yaml"],
+			"include": [".config/**/*"],
+		},
+		{
+			"package": "tyfigo",
+			"extensions": [".yaml"],
 		},
 	],
-	"include": ["src", ".config/*"],
+	"include": ["src", ".config/**/*"],
 }
 ```
 
 TypeScript skips folders whose name starts with a dot when it expands a folder in `include`, so `".config"` alone only checks
-the files your code imports. `".config/*"` names the files and checks the environment and local files too.
+the files your code imports. `".config/**/*"` names the files and checks the environment and local files too.
 
-<Callout type="warn" title="tyfigo then owns every .yaml file">
-	Each extension has one content mapper, so you can't also give `.yaml` to another mapper, such as
-	[Motherload](/docs#tyfigo-and-motherload). Every other `.yaml` file your code imports, such as `fixtures.yaml`, becomes
-	**plain data**: typed widened and `readonly` like a base file, with parse errors reported, but no layers, no placeholders
-	(`${PORT:-3000}` is just a `string`) and no `.env`. tyfigo types those files but doesn't load them at run time; Bun
-	imports them natively, and elsewhere they need their own loader.
+<Callout type="warn" title="Configure one mapper for .yaml">
+	Tyfigo can coexist with another mapper such as [Motherload](/docs#tyfigo-and-motherload) when they claim different
+	extensions. TypeScript gives each extension one mapper, so configure only one mapper for `.yaml`. Every other `.yaml` file
+	you import, such as `fixtures.yaml`, becomes **plain data**: typed widened and `readonly` like a base file, with parse errors
+	reported, but no layers, no placeholders (`${PORT:-3000}` is just a `string`) and no `.env`. Tyfigo types those files but
+	doesn't load them at run time; Bun imports them natively, and elsewhere they need their own loader.
 </Callout>
 
 ```yaml title="fixtures.yaml"

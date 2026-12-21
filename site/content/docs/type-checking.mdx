@@ -88,15 +88,16 @@ src/main.ts(4,15): error TS2540: Cannot assign to 'host' because it is a read-on
 src/main.ts(5,20): error TS2339: Property 'cache' does not exist on type '{ readonly server: { readonly host: string; readonly port: number; }; readonly database: { readonly url: string; readonly pool: { readonly max: number; }; }; readonly features: readonly string[]; }'.
 ```
 
-Syntax errors, duplicate keys and malformed placeholders come from tyfigo itself, with a `tyfigo` code:
+When tyfigo cannot parse a file, tsc reports a syntax error with a `tyfigo` code.
 
 ```txt
 config/app.production.config.yaml(4,1): error tyfigo1001: Flow map in block collection must be sufficiently indented and end with a }
 ```
 
 <Callout type="warn">
-	A tyfigo error such as a syntax error stops tsc from reporting the project's other type errors until it is fixed.
-	That's how tsc treats syntax errors in any file.
+	An unrecoverable syntax error stops tsc from reporting the project's type errors until you fix it. Duplicate keys,
+	unsafe keys and malformed placeholders appear as TypeScript errors on the affected lines, alongside other type errors.
+	Look for the tyfigo code and message inside the error.
 </Callout>
 
 With [`loadConfig`](/docs/schemas), a config that can't match the schema's input type is reported at the call:

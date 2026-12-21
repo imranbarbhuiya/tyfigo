@@ -33,7 +33,12 @@ afterAll(async () => {
 
 interface ProjectOptions {
 	readonly files?: Record<string, string>;
-	readonly mappers?: readonly { package: string; extensions?: readonly string[] }[];
+	readonly mappers?: readonly {
+		package: string;
+		extensions?: readonly string[];
+		include?: readonly string[];
+		options?: Record<string, unknown>;
+	}[];
 	readonly packages?: Record<string, string>;
 }
 
@@ -69,6 +74,21 @@ const typeCheck = async ({ files = {}, mappers, packages = {} }: ProjectOptions)
 	});
 	return { status: result.status, output: result.stdout.split('\n').filter((line) => line.trim() !== '') };
 };
+
+const contract = `
+import { defineConfig } from 'tyfigo';
+import { z } from 'zod';
+
+export default defineConfig({
+	file: '/project/app.config.yaml',
+	env: { PORT: z.coerce.number() },
+	schema: z.object({
+		mode: z.enum(['development', 'production']),
+		port: z.number(),
+		section: z.object({ enabled: z.boolean() }).optional(),
+	}),
+});
+`;
 
 const usesProduction =
 	"import production from './app.production.config.yaml';\nconst max: number = production.db.pool.max;\nexport { max };\n";
@@ -116,6 +136,96 @@ describe('content mapper', () => {
 		});
 	});
 
+	it('checks a contract literal union on the YAML line', async () => {
+		const result = await typeCheck({
+			files: {
+				'app.ts': contract,
+				'app.config.yaml': 'mode: staging\nport: 3000\n',
+				'index.ts': "import config from './app.config.yaml';\nexport { config };\n",
+			},
+			mappers: [
+				{
+					package: 'tyfigo',
+					extensions,
+					options: { contracts: { 'app.config.yaml': 'app.ts' } },
+				},
+			],
+			packages: { zod: join(root, 'node_modules/zod') },
+		});
+		expect(result.status).toBe(2);
+		expect(result.output).toEqual([
+			expect.stringMatching(
+				/^app\.config\.yaml\(1,1\): error TS2322: Type '"staging"' is not assignable to type /u,
+			),
+		]);
+	});
+
+	it('allows an optional contract section to be added only in production', async () => {
+		const result = await typeCheck({
+			files: {
+				'app.ts': contract,
+				'app.config.yaml': 'mode: development\nport: 3000\n',
+				'app.production.config.yaml': 'section:\n  enabled: true\n',
+				'index.ts': "import production from './app.production.config.yaml';\nexport { production };\n",
+			},
+			mappers: [
+				{
+					package: 'tyfigo',
+					extensions,
+					options: { contracts: { 'app.config.yaml': 'app.ts' } },
+				},
+			],
+			packages: { zod: join(root, 'node_modules/zod') },
+		});
+		expect(result).toEqual({ status: 0, output: [] });
+	});
+
+	it('maps a typoed contract placeholder name to the placeholder', async () => {
+		const result = await typeCheck({
+			files: {
+				'app.ts': contract,
+				'app.config.yaml': 'mode: development\nport: ${PORRT}\n',
+				'index.ts': "import config from './app.config.yaml';\nexport { config };\n",
+			},
+			mappers: [
+				{
+					package: 'tyfigo',
+					extensions,
+					options: { contracts: { 'app.config.yaml': 'app.ts' } },
+				},
+			],
+			packages: { zod: join(root, 'node_modules/zod') },
+		});
+		expect(result.status).toBe(2);
+		expect(result.output).toEqual([
+			expect.stringMatching(/^app\.config\.yaml\(2,7\): error TS1360: .*PORRT.*PORT/u),
+		]);
+	});
+
+	it('checks a decoded placeholder type against its contract path', async () => {
+		const result = await typeCheck({
+			files: {
+				'app.ts': contract.replace('port: z.number()', 'port: z.string()'),
+				'app.config.yaml': 'mode: development\nport: ${PORT}\n',
+				'index.ts': "import config from './app.config.yaml';\nexport { config };\n",
+			},
+			mappers: [
+				{
+					package: 'tyfigo',
+					extensions,
+					options: { contracts: { 'app.config.yaml': 'app.ts' } },
+				},
+			],
+			packages: { zod: join(root, 'node_modules/zod') },
+		});
+		expect(result.status).toBe(2);
+		expect(result.output).toEqual([
+			expect.stringMatching(
+				/^app\.config\.yaml\(2,7\): error TS1360: Type 'number' does not satisfy the expected type 'string'/u,
+			),
+		]);
+	});
+
 	it('reports an extra key at its line', async () => {
 		const result = await typeCheck({
 			files: {
@@ -145,6 +255,25 @@ describe('content mapper', () => {
 			status: 2,
 			output: [expect.stringMatching(/^app\.production\.config\.yaml\(3,1\): error tyfigo1001: /u)],
 		});
+	});
+
+	it('reports recoverable problems alongside unrelated TypeScript errors', async () => {
+		const result = await typeCheck({
+			files: {
+				'app.config.yaml': 'port: 80\nport: 81\nprototype: unsafe\nhost: ${1BAD}\n',
+				'index.ts':
+					"import config from './app.config.yaml';\nconst wrong: number = 'oops';\nexport { config, wrong };\n",
+			},
+		});
+		expect(result.status).toBe(2);
+		expect(result.output).toEqual([
+			expect.stringMatching(/^app\.config\.yaml\(2,1\): error TS1360: .*tyfigo1002: Map keys must be unique/u),
+			expect.stringMatching(/^app\.config\.yaml\(3,1\): error TS1360: .*tyfigo1012: Unsafe key 'prototype'/u),
+			expect.stringMatching(
+				/^app\.config\.yaml\(4,7\): error TS1360: .*tyfigo1007: Invalid placeholder '\$\{1BAD\}' at 'host'/u,
+			),
+			"index.ts(2,7): error TS2322: Type 'string' is not assignable to type 'number'.",
+		]);
 	});
 
 	it('leaves other suffixes to another mapper', async () => {
@@ -177,7 +306,7 @@ describe('content mapper', () => {
 		expect(result).toEqual({
 			status: 2,
 			output: [
-				`data.csv(1,1): error tyfigo1005: data.csv is not a file tyfigo reads. tyfigo handles files ending in ${Object.keys(formatExtensions).join(', ')}`,
+				`data.csv(1,1): error TS1360: Type '"tyfigo1005: data.csv is not a file tyfigo reads. tyfigo handles files ending in ${Object.keys(formatExtensions).join(', ')}"' does not satisfy the expected type 'never'.`,
 			],
 		});
 	});
@@ -206,6 +335,28 @@ describe('content mapper', () => {
 				".config/app.production.yaml(3,5): error TS2322: Type 'string' is not assignable to type 'number'.",
 			],
 		});
+	});
+
+	it('selects the included .yaml registration for a config directory', async () => {
+		const result = await typeCheck({
+			files: {
+				'.config/app.yaml': 'port: 3000\n',
+				'data.yaml': 'name: fixture\n',
+				'index.ts': [
+					"import config from './.config/app.yaml';",
+					"import data from './data.yaml';",
+					'const port: number = config.port;',
+					'const name: string = data.name;',
+					'export { port, name };',
+					'',
+				].join('\n'),
+			},
+			mappers: [
+				{ package: 'tyfigo', extensions: ['.yaml'], include: ['.config/**/*'] },
+				{ package: 'tyfigo', extensions: ['.yaml'] },
+			],
+		});
+		expect(result).toEqual({ status: 0, output: [] });
 	});
 
 	it('types any other file of a claimed extension as plain data', async () => {

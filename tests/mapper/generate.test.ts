@@ -278,14 +278,14 @@ describe('yaml details', () => {
 });
 
 describe('problems', () => {
-	it('reports a parse failure and types the module as any', () => {
+	it('preserves recovered JSONC keys and maps a syntax problem to the extra comma', () => {
 		const text = '{\n\t"port": 1,,\n}';
 		const module = generateTypes('/project/app.config.jsonc', text);
-		expect(module.text).toBe('declare const config: any;\nexport default config;\n');
-		expect(module.mappings).toEqual([]);
-		expect(module.diagnostics.length).toBeGreaterThan(0);
-		expect(module.diagnostics[0]).toMatchObject({ code: 1_001, messageText: 'Property name expected' });
-		expect(sliceBytes(text, module.diagnostics[0]!.start, module.diagnostics[0]!.length)).toBe(',');
+		expect(module.text).toContain('readonly "port": number;');
+		expect(module.diagnostics).toEqual([]);
+		expect(mappedFrom(text, module, '"tyfigo1001: Property name expected" satisfies never;')).toEqual([
+			{ original: ',', kind: SpanMapKind.Atom },
+		]);
 	});
 
 	it('reports a parse failure in toml', () => {
@@ -298,21 +298,26 @@ describe('problems', () => {
 		const text = 'port: 1\nport: 2\n';
 		const module = generateTypes('/project/app.config.yaml', text);
 		expect(module.text).toContain('readonly port: number;');
-		expect(module.diagnostics).toMatchObject([{ code: 1_002 }]);
+		expect(module.diagnostics).toEqual([]);
+		expect(module.text).toContain('"tyfigo1002: Map keys must be unique" satisfies never;');
 	});
 
 	it('reports invalid placeholders but not missing variables', () => {
 		const text = 'a: ${1BAD}\nb: ${REQUIRED:?set it}\n';
 		const module = generateTypes('/project/app.config.yaml', text);
-		expect(module.diagnostics).toHaveLength(1);
-		expect(module.diagnostics[0]).toMatchObject({ code: 1_007 });
-		expect(sliceBytes(text, module.diagnostics[0]!.start, module.diagnostics[0]!.length)).toBe('${1BAD}');
+		expect(module.diagnostics).toEqual([]);
+		expect(module.text).toContain("tyfigo1007: Invalid placeholder '${1BAD}' at 'a'");
+		expect(
+			module.mappings
+				.filter(([start, length]) => virtualText(module, start, length).includes('satisfies never'))
+				.map(([, , start, length]) => sliceBytes(text, start, length)),
+		).toEqual(['${1BAD}']);
 	});
 
 	it('reports a file tyfigo does not claim', () => {
 		const module = generateTypes('/project/app.json', '{}');
-		expect(module.text).toBe('declare const config: any;\nexport default config;\n');
-		expect(module.diagnostics).toMatchObject([{ code: 1_005 }]);
+		expect(module.text).toContain('tyfigo1005: app.json is not a file tyfigo reads');
+		expect(module.diagnostics).toEqual([]);
 	});
 });
 

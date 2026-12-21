@@ -209,9 +209,10 @@ Config files can also live in a `.config` folder with plain extensions: `.config
 bundler loads them by path with no setup, and `.yaml` files elsewhere are left alone. `.env` files are read from the folder
 that contains `.config`.
 
-Type-checking them is opt-in: add the plain extensions you use to tyfigo's `extensions` (`".yaml"` next to the `.config.*`
-suffixes) and include `".config/*"`. tyfigo then owns that extension, so it can't be combined with another mapper (such as
-Motherload) for it, and every other `.yaml` file is typed as plain data, with no layers or placeholders. See
+Type-checking them is opt-in. Add the plain extensions you use to tyfigo's `extensions` (`".yaml"` next to the `.config.*`
+suffixes) and include `".config/**/*"`. Tyfigo can coexist with another mapper such as Motherload when the mappers claim
+different extensions. TypeScript gives each extension one mapper, so configure only one mapper for `.yaml`; other `.yaml`
+files selected by tyfigo are typed as plain data, with no layers or placeholders. See
 [A `.config` directory](https://tyfigo.vercel.app/docs/config-files#a-config-directory) and the
 [config-dir example](https://github.com/imranbarbhuiya/tyfigo/tree/main/examples/config-dir).
 

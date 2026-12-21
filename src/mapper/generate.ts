@@ -48,6 +48,10 @@ export interface GenerateOptions {
 	 * `app.production.config.yaml`). When it is `path` itself, `path` is generated as the base file.
 	 */
 	readonly base?: string | undefined;
+	/**
+	 * The TypeScript contract file for the base config. When set, every layer is checked against its input type.
+	 */
+	readonly contract?: string | undefined;
 }
 
 export const diagnosticCodes: Readonly<Record<ProblemCode, number>> = {
@@ -106,6 +110,10 @@ export const configFileRole = (path: string): ConfigFileRole | undefined => {
 
 const wholePlaceholder = /^\$\{[A-Za-z_]\w*(?:(:-|:\?)([^}]*))?\}$/u;
 
+const wholePlaceholderWithName = /^\$\{([A-Za-z_]\w*)(?:(:-|:\?)([^}]*))?\}$/u;
+
+const placeholderPattern = /\$\{([A-Za-z_]\w*)(?:(:-|:\?)([^}]*))?\}/gu;
+
 const identifier = /^[A-Za-z_$][\w$]*$/u;
 
 const isStringLiteral = (text: string, value: string) =>
@@ -136,17 +144,63 @@ class Writer {
 	}
 }
 
+interface ContractContext {
+	readonly specifier: string;
+}
+
+interface ContractFeatures {
+	readonly names: boolean;
+	readonly values: boolean;
+	readonly at: boolean;
+}
+
+const contractFeatures = (value: unknown): ContractFeatures => {
+	let names = false;
+	let values = false;
+	let at = false;
+	const visit = (item: unknown, path: Path) => {
+		if (typeof item === 'string') {
+			for (const match of item.matchAll(placeholderPattern)) {
+				const index = match.index;
+				if (index > 0 && item[index - 1] === '$') continue;
+				names = true;
+				if (wholePlaceholderWithName.test(item)) {
+					values = true;
+					if (path.length > 0) at = true;
+				}
+			}
+			return;
+		}
+		if (Array.isArray(item)) {
+			for (const [index, child] of item.entries()) visit(child, [...path, index]);
+		} else if (isPlainObject(item)) {
+			if (path.length > 0 && Object.keys(item).length > 0) at = true;
+			for (const [key, child] of Object.entries(item)) visit(child, [...path, key]);
+		}
+	};
+	visit(value, []);
+	return { names, values, at };
+};
+
 class Generator {
 	readonly source: SourceIndex;
 	readonly positions: PositionMap;
 	readonly format: Format;
 	readonly placeholders: boolean;
+	readonly contract: ContractContext | undefined;
 
-	constructor(text: string, positions: PositionMap, format: Format, placeholders = true) {
+	constructor(
+		text: string,
+		positions: PositionMap,
+		format: Format,
+		placeholders = true,
+		contract: ContractContext | undefined = undefined,
+	) {
 		this.source = new SourceIndex(text);
 		this.positions = positions;
 		this.format = format;
 		this.placeholders = placeholders;
+		this.contract = contract;
 	}
 
 	#slice(start: number, length: number) {
@@ -291,6 +345,61 @@ class Generator {
 							: '(undefined as never)';
 		return this.mapped(writer, text, path, 'value');
 	}
+
+	/**
+	 * Emits one environment-name check for each valid placeholder occurrence. The generated string literal is mapped to the
+	 * placeholder itself, so an undeclared name is reported on the config line.
+	 */
+	placeholderChecks(value: unknown): Writer {
+		const writer = new Writer();
+		if (!this.contract) return writer;
+		const visit = (item: unknown, path: Path) => {
+			if (typeof item === 'string') {
+				const span = this.positions.get(pathKey(path));
+				if (!span) return;
+				const originalStart = this.source.charIndex(span.valueStart);
+				const original = this.#slice(span.valueStart, span.valueLength);
+				for (const match of original.matchAll(placeholderPattern)) {
+					const index = match.index;
+					if (index > 0 && original[index - 1] === '$') continue;
+					const name = match[1];
+					const start = this.source.byteOffset(originalStart + index);
+					const end = this.source.byteOffset(originalStart + index + match[0].length);
+					writer
+						.map(
+							`${JSON.stringify(name)} satisfies ContractEnvName<typeof contract>;`,
+							start,
+							end - start,
+							SpanMapKind.Atom,
+						)
+						.write('\n');
+					const whole = wholePlaceholderWithName.exec(item);
+					if (whole?.[1] === name) {
+						const target = path.reduce<string>(
+							(type, segment) => `At<${type}, ${JSON.stringify(segment)}>`,
+							'Contract',
+						);
+						writer
+							.map(
+								`((undefined as unknown as ContractEnvValue<${JSON.stringify(name)}>) satisfies ${target});`,
+								start,
+								end - start,
+								SpanMapKind.Atom,
+							)
+							.write('\n');
+					}
+				}
+				return;
+			}
+			if (Array.isArray(item)) {
+				for (const [index, child] of item.entries()) visit(child, [...path, index]);
+			} else if (isPlainObject(item)) {
+				for (const [key, child] of Object.entries(item)) visit(child, [...path, key]);
+			}
+		};
+		visit(value, []);
+		return writer;
+	}
 }
 
 const toDiagnostic = (problem: Problem): MapperDiagnostic => ({
@@ -300,18 +409,85 @@ const toDiagnostic = (problem: Problem): MapperDiagnostic => ({
 	code: diagnosticCodes[problem.code],
 });
 
-const untyped = (diagnostics: readonly MapperDiagnostic[]): GeneratedModule => ({
-	text: 'declare const config: any;\nexport default config;\n',
-	extension: '.ts',
-	mappings: [],
-	diagnostics,
-});
+/**
+ * Transform diagnostics are parse errors to TypeScript and suppress semantic checks across the project. When the
+ * parser recovered, put the message in a failing type check instead, mapped back to the problem's original span.
+ */
+const finish = (module: Writer | undefined, problems: readonly Problem[]): GeneratedModule => {
+	const writer = module ?? new Writer().write('declare const config: any;\nexport default config;\n');
+	const diagnostics: MapperDiagnostic[] = [];
+	for (const problem of problems) {
+		if (!module && problem.code === 'parse-error') {
+			diagnostics.push(toDiagnostic(problem));
+			continue;
+		}
+		const message = `tyfigo${diagnosticCodes[problem.code]}: ${problem.message}`;
+		writer
+			.map(`${JSON.stringify(message)} satisfies never;`, problem.start, problem.length, SpanMapKind.Atom)
+			.write('\n');
+	}
+	return { text: writer.text, extension: '.ts', mappings: writer.mappings, diagnostics };
+};
 
 const baseModule = (generator: Generator, value: unknown) =>
 	new Writer()
 		.write('declare const config: ')
 		.append(generator.type(value, [], ''))
 		.write(';\nexport default config;\n');
+
+const contractPrelude = (specifier: string, features: ContractFeatures) => {
+	const imports = ['ContractInput', 'DeepPartial', 'DeepReadonly'];
+	if (features.names) imports.splice(0, 0, 'ContractEnvName');
+	if (features.values) imports.splice(features.names ? 1 : 0, 0, 'ContractEnvOutput');
+	const writer = new Writer()
+		.write('import type contract from ')
+		.map(JSON.stringify(specifier), 0, 0, SpanMapKind.Atom)
+		.write(`;\nimport type { ${imports.join(', ')} } from "tyfigo";\n\n`)
+		.write('type Contract = ContractInput<typeof contract>;\n');
+	if (features.values) {
+		writer.write(
+			'type ContractEnvValue<K extends string> = K extends ContractEnvName<typeof contract> ? ContractEnvOutput<typeof contract, K> : never;\n',
+		);
+	}
+	if (features.at) {
+		writer.write(
+			'type At<T, K extends PropertyKey> = T extends object ? K extends keyof T ? T[K] : unknown : unknown;\n',
+		);
+	}
+	return writer;
+};
+
+const contractStatements = (generator: Generator, value: unknown) => {
+	const statements = new Writer();
+	const visit = (object: Record<string, unknown>, path: Path, target: string) => {
+		for (const [key, item] of Object.entries(object)) {
+			const childPath = [...path, key];
+			statements.write('({ ');
+			generator.key(statements, key, childPath);
+			statements.write(': ').append(generator.value(item, childPath, true));
+			statements.write(` }) satisfies DeepPartial<${target}>;\n`);
+			if (isPlainObject(item)) visit(item, childPath, `At<${target}, ${JSON.stringify(key)}>`);
+		}
+	};
+	if (isPlainObject(value)) visit(value, [], 'Contract');
+	else {
+		statements
+			.write('(')
+			.append(generator.value(value, [], false))
+			.write(') satisfies DeepPartial<Contract>;\n');
+	}
+	return statements;
+};
+
+const contractBaseModule = (generator: Generator, value: unknown, specifier: string) => {
+	const features = contractFeatures(value);
+	const writer = contractPrelude(specifier, features);
+	const checks = generator.placeholderChecks(value);
+	const statements = contractStatements(generator, value);
+	if (checks.text !== '') writer.write('\n').append(checks);
+	if (statements.text !== '') writer.write('\n').append(statements);
+	return writer.write('\ndeclare const config: DeepReadonly<Contract>;\nexport default config;\n');
+};
 
 const importSpecifier = (from: string, to: string) => {
 	const specifier = relative(dirname(from), to).replaceAll('\\', '/');
@@ -359,14 +535,17 @@ const layerModule = (generator: Generator, value: unknown, specifier: string) =>
 	return writer.write('\ndeclare const config: Config;\nexport default config;\n');
 };
 
-const dataModule = (file: string, text: string, format: Format): GeneratedModule => {
-	const parsed = format.parse(text, file);
-	const diagnostics = parsed.problems.map(toDiagnostic);
-	if (parsed.value === undefined || parsed.problems.some((problem) => problem.code === 'parse-error')) {
-		return untyped(diagnostics);
-	}
-	const writer = baseModule(new Generator(text, parsed.positions, format, false), parsed.value);
-	return { text: writer.text, extension: '.ts', mappings: writer.mappings, diagnostics };
+const contractLayerModule = (generator: Generator, value: unknown, specifier: string, contractSpecifier: string) => {
+	const features = contractFeatures(value);
+	const writer = contractPrelude(contractSpecifier, features)
+		.write('import type Base from ')
+		.map(JSON.stringify(specifier), 0, 0, SpanMapKind.Atom)
+		.write(';\n\ntype Config = DeepReadonly<Contract> & typeof Base;\n');
+	const checks = generator.placeholderChecks(value);
+	const statements = contractStatements(generator, value);
+	if (checks.text !== '') writer.write('\n').append(checks);
+	if (statements.text !== '') writer.write('\n').append(statements);
+	return writer.write('\ndeclare const config: Config;\nexport default config;\n');
 };
 
 /**
@@ -378,32 +557,34 @@ const dataModule = (file: string, text: string, format: Format): GeneratedModule
 export const generateTypes = (path: string, text: string, options: GenerateOptions = {}): GeneratedModule => {
 	const file = resolve(path);
 	const role = configFileRole(file);
-	if (!role) {
-		const format = formatOfExtension(extname(file));
-		if (format) return dataModule(file, text, format);
+	const format = role?.format ?? formatOfExtension(extname(file));
+	if (!format) {
 		const message = `${basename(file)} is not a file tyfigo reads. tyfigo handles files ending in ${Object.keys(formatExtensions).join(', ')}`;
-		return untyped([toDiagnostic(fileProblem(file, 'unsupported-file', message))]);
+		return finish(undefined, [fileProblem(file, 'unsupported-file', message)]);
 	}
 
-	const parsed = role.format.parse(text, file);
-	const diagnostics = parsed.problems.map(toDiagnostic);
-	if (parsed.value === undefined || parsed.problems.some((problem) => problem.code === 'parse-error')) {
-		return untyped(diagnostics);
-	}
+	const parsed = format.parse(text, file);
+	if (parsed.value === undefined) return finish(undefined, parsed.problems);
 
-	const generator = new Generator(text, parsed.positions, role.format);
+	const contract =
+		role && options.contract ? { specifier: importSpecifier(file, resolve(options.contract)) } : undefined;
+	const generator = new Generator(text, parsed.positions, format, role !== undefined, contract);
+	if (!role) return finish(baseModule(generator, parsed.value), parsed.problems);
+
 	const syntaxProblems = scanPlaceholders({
 		value: parsed.value,
 		positions: parsed.positions,
 		source: generator.source,
 		file,
 	});
-	diagnostics.push(...syntaxProblems.map(toDiagnostic));
-
 	const base = options.base === undefined ? resolve(dirname(file), role.base) : resolve(options.base);
 	const writer =
 		base === file
-			? baseModule(generator, parsed.value)
-			: layerModule(generator, parsed.value, importSpecifier(file, base));
-	return { text: writer.text, extension: '.ts', mappings: writer.mappings, diagnostics };
+			? contract
+				? contractBaseModule(generator, parsed.value, contract.specifier)
+				: baseModule(generator, parsed.value)
+			: contract
+				? contractLayerModule(generator, parsed.value, importSpecifier(file, base), contract.specifier)
+				: layerModule(generator, parsed.value, importSpecifier(file, base));
+	return finish(writer, [...parsed.problems, ...syntaxProblems]);
 };
