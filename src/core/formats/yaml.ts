@@ -1,10 +1,10 @@
 import { isAlias, isMap, isNode, isScalar, isSeq, parseDocument } from 'yaml';
 
-import { ParseContext } from './format.ts';
+import { defineFormat, ParseContext } from './format.ts';
 
 import type { Path } from '../positions.ts';
 import type { Format, ParseResult } from './format.ts';
-import type { Document, Node } from 'yaml';
+import type { Node } from 'yaml';
 
 type Range = readonly [number, number];
 
@@ -14,32 +14,6 @@ const nodeRange = (text: string, node: Node | null | undefined, fallback: number
 	let end = node.range[1];
 	while (end > start && /\s/u.test(text[end - 1] ?? '')) end--;
 	return [start, end];
-};
-
-const walk = (context: ParseContext, document: Document, node: unknown, path: Path, seen: Set<Node>) => {
-	const target = isAlias(node) ? node.resolve(document) : node;
-	if (!isNode(target) || seen.has(target)) return;
-	if (isMap(target)) {
-		seen.add(target);
-		for (const pair of target.items) {
-			if (!isScalar(pair.key)) continue;
-			const keyRange = nodeRange(context.source.text, pair.key, 0);
-			const value = pair.value as Node | null;
-			const childPath = [...path, String(pair.key.value)];
-			context.add(childPath, keyRange, nodeRange(context.source.text, value, keyRange[1]));
-			walk(context, document, value, childPath, seen);
-		}
-		seen.delete(target);
-	} else if (isSeq(target)) {
-		seen.add(target);
-		for (const [index, item] of target.items.entries()) {
-			const range = nodeRange(context.source.text, item as Node | null, target.range?.[0] ?? 0);
-			const childPath = [...path, index];
-			context.add(childPath, range, range);
-			walk(context, document, item, childPath, seen);
-		}
-		seen.delete(target);
-	}
 };
 
 const parse = (text: string, file = ''): ParseResult => {
@@ -55,16 +29,60 @@ const parse = (text: string, file = ''): ParseResult => {
 
 	const root = nodeRange(text, document.contents, 0);
 	context.add([], root, root);
-	walk(context, document, document.contents, [], new Set());
+	const active = new Set<Node>();
+	let aliases = 0;
+	const dereference = (node: unknown) => {
+		if (!isAlias(node)) return node;
+		if (++aliases > 100) {
+			if (aliases === 101) context.problem(nodeRange(text, node, 0), 'parse-error', 'Too many YAML aliases');
+			return undefined;
+		}
+		const target = node.resolve(document);
+		if (!target) context.problem(nodeRange(text, node, 0), 'parse-error', 'Unresolved YAML alias');
+		else if (active.has(target)) {
+			context.problem(nodeRange(text, node, 0), 'cyclic-value', 'Cyclic YAML alias');
+			return undefined;
+		}
+		return target;
+	};
 
-	let value: unknown;
-	try {
-		value = document.toJS();
-	} catch (error) {
-		context.problem(root, 'parse-error', (error as Error).message);
-		return context.result(undefined);
-	}
-	return context.result(value);
+	const walk = (node: unknown, path: Path): unknown => {
+		const target = dereference(node);
+		if (!isNode(target)) return null;
+		if (isScalar(target)) return target.value;
+		active.add(target);
+		let result: unknown;
+		if (isMap(target)) {
+			const object: Record<string, unknown> = {};
+			for (const pair of target.items) {
+				const key = dereference(pair.key);
+				const keyRange = nodeRange(text, pair.key as Node | null, 0);
+				if (!isScalar(key)) {
+					if (key !== undefined) context.problem(keyRange, 'parse-error', 'Expected a scalar YAML key');
+					continue;
+				}
+				const name = String(key.value);
+				if (!context.safeKey(name, keyRange)) continue;
+				const childPath = [...path, name];
+				context.add(childPath, keyRange, nodeRange(text, pair.value as Node | null, keyRange[1]));
+				object[name] = walk(pair.value, childPath);
+			}
+			result = object;
+		} else if (isSeq(target)) {
+			result = target.items.map((item, index) => {
+				const range = nodeRange(text, item as Node | null, target.range?.[0] ?? 0);
+				const childPath = [...path, index];
+				context.add(childPath, range, range);
+				return walk(item, childPath);
+			});
+		}
+		active.delete(target);
+		return result;
+	};
+	const value = walk(document.contents, []);
+	return context.result(
+		context.problems.some(({ code }) => code === 'cyclic-value' || code === 'parse-error') ? undefined : value,
+	);
 };
 
 const parseScalar = (text: string): unknown => {
@@ -76,4 +94,4 @@ const parseScalar = (text: string): unknown => {
 	return node.value;
 };
 
-export const yaml: Format = { name: 'yaml', parse, parseScalar };
+export const yaml: Format = defineFormat({ name: 'yaml', parse, parseScalar });

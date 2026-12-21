@@ -1,4 +1,4 @@
-import { inferScalar, ParseContext } from './format.ts';
+import { inferScalar, defineFormat, ParseContext } from './format.ts';
 
 import { isPlainObject } from '../placeholders.ts';
 import { pathKey } from '../positions.ts';
@@ -92,8 +92,12 @@ class IniParser {
 		const path: string[] = [];
 		for (const key of keys) {
 			const name = this.text.slice(key[0], key[1]);
+			if (!this.context.safeKey(name, key)) {
+				this.#target = undefined;
+				return;
+			}
 			path.push(name);
-			const existing = target[name];
+			const existing = Object.hasOwn(target, name) ? target[name] : undefined;
 			if (existing === undefined) target[name] = {};
 			else if (!isPlainObject(existing)) {
 				this.context.problem(key, 'duplicate-key', `'${path.join('.')}' is already a value`);
@@ -137,9 +141,10 @@ class IniParser {
 		if (!value || !target) return;
 
 		const name = this.text.slice(key[0], key[1]);
+		if (!this.context.safeKey(name, key)) return;
 		const path = [...this.#path, name];
 		const id = pathKey(path);
-		const existing = target[name];
+		const existing = Object.hasOwn(target, name) ? target[name] : undefined;
 		if (isArray) {
 			const array = this.#arrays.get(id);
 			if (existing !== undefined && !array) {
@@ -217,4 +222,4 @@ const parse = (text: string, file = ''): ParseResult => {
 	return context.result(context.problems.some((problem) => problem.code === 'parse-error') ? undefined : parser.root);
 };
 
-export const ini: Format = { name: 'ini', parse, parseScalar: inferScalar };
+export const ini: Format = defineFormat({ name: 'ini', parse, parseScalar: inferScalar });

@@ -1,6 +1,11 @@
 import type { SourceIndex } from './positions.ts';
 
 export type ProblemCode =
+	| 'unsafe-key'
+	| 'cyclic-value'
+	| 'file-too-large'
+	| 'invalid-environment'
+	| 'config-dir-not-found'
 	| 'parse-error'
 	| 'duplicate-key'
 	| 'file-not-found'

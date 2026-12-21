@@ -62,6 +62,11 @@ export const diagnosticCodes: Readonly<Record<ProblemCode, number>> = {
 	'type-mismatch': 1_009,
 	'browser-placeholder': 1_010,
 	'placeholder-type': 1_011,
+	'unsafe-key': 1_012,
+	'cyclic-value': 1_013,
+	'file-too-large': 1_014,
+	'invalid-environment': 1_015,
+	'config-dir-not-found': 1_016,
 };
 
 export interface ConfigFileRole {

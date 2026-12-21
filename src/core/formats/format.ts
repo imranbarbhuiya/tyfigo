@@ -1,5 +1,7 @@
+import { Buffer } from 'node:buffer';
+
 import { pathKey, SourceIndex } from '../positions.ts';
-import { problemAt } from '../problems.ts';
+import { fileProblem, problemAt } from '../problems.ts';
 
 import type { Path, PositionMap, Span } from '../positions.ts';
 import type { Problem, ProblemCode } from '../problems.ts';
@@ -24,6 +26,20 @@ export interface Format {
 	 */
 	readonly parseScalar: (text: string) => unknown;
 }
+
+export const maxFileBytes = 1_024 * 1_024;
+
+export const tooLarge = (file: string) => fileProblem(file, 'file-too-large', 'File exceeds the 1 MiB limit');
+
+export const defineFormat = (format: Format): Format => ({
+	...format,
+	parse: (text, file = '') =>
+		Buffer.byteLength(text) > maxFileBytes
+			? { value: undefined, positions: new Map(), problems: [tooLarge(file)] }
+			: format.parse(text, file),
+});
+
+export const isUnsafeKey = (key: string) => key === '__proto__' || key === 'constructor' || key === 'prototype';
 
 export class ParseContext {
 	readonly source: SourceIndex;
@@ -53,6 +69,12 @@ export class ParseContext {
 		this.problems.push(
 			problemAt(this.source, this.file, start, this.source.byteOffset(range[1]) - start, code, message),
 		);
+	}
+
+	safeKey(key: string, range: readonly [number, number]): boolean {
+		if (!isUnsafeKey(key)) return true;
+		this.problem(range, 'unsafe-key', `Unsafe key '${key}'`);
+		return false;
 	}
 
 	result(value: unknown): ParseResult {
