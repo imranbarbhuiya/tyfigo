@@ -277,6 +277,30 @@ describe('schemas', () => {
 		]);
 	});
 
+	it('passes built-in and class instances in overrides through as single values', async () => {
+		class Clock {
+			readonly now = 1;
+		}
+		const root = await makeProject({ 'config/app.config.yaml': 'name: app\n' });
+		const contract = defineConfig({
+			file: join(root, 'config/app.config.yaml'),
+			schema: z.object({
+				name: z.string(),
+				created: z.date(),
+				pattern: z.instanceof(RegExp),
+				hosts: z.instanceof(Map),
+				clock: z.instanceof(Clock),
+			}),
+		});
+		const overrides = { created: new Date(0), pattern: /x/u, hosts: new Map([['a', 1]]), clock: new Clock() };
+		const config = contract.loadSync({ env: {}, envFiles: false, overrides });
+		expect(config.created).toBeInstanceOf(Date);
+		expect(config.created.getTime()).toBe(0);
+		expect(config.pattern).toBe(overrides.pattern);
+		expect(config.hosts.get('a')).toBe(1);
+		expect(config.clock).toBe(overrides.clock);
+	});
+
 	it('allows asynchronous schemas only in load', async () => {
 		const root = await makeProject(files);
 		const file = join(root, 'config/app.config.yaml');

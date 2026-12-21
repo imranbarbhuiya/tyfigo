@@ -93,7 +93,7 @@ const overrideLayer = (overrides: Readonly<Record<string, unknown>>, problems: P
 	const active = new Set<object>();
 	const visit = (value: unknown, path: Path): unknown => {
 		positions.set(pathKey(path), source.span(path, [0, 0], [0, 0]));
-		if (typeof value !== 'object' || value === null) return value;
+		if (!Array.isArray(value) && !isPlainObject(value)) return value;
 		if (active.has(value)) {
 			problems.push(fileProblem(file, 'cyclic-value', 'Cyclic override'));
 			return undefined;
@@ -101,7 +101,7 @@ const overrideLayer = (overrides: Readonly<Record<string, unknown>>, problems: P
 		active.add(value);
 		let result: unknown;
 		if (Array.isArray(value)) result = value.map((item, index) => visit(item, [...path, index]));
-		else if (isPlainObject(value)) {
+		else {
 			const object: Record<string, unknown> = {};
 			for (const [key, item] of Object.entries(value)) {
 				if (isUnsafeKey(key)) problems.push(fileProblem(file, 'unsafe-key', `Unsafe key '${key}'`));

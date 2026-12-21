@@ -62,8 +62,15 @@ const wholeValuePattern = /^\$\{([A-Za-z_]\w*)(?:(:-|:\?)([^}]*))?\}$/u;
 
 export const hasPlaceholder = (text: string): boolean => text.includes('${');
 
-export const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-	typeof value === 'object' && value !== null && !Array.isArray(value);
+/**
+ * An object literal or a null-prototype object. Anything else, such as a `Date`, a `Map` or a class instance, is one value
+ * that is never merged into or walked.
+ */
+export const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+	if (typeof value !== 'object' || value === null) return false;
+	const prototype: unknown = Object.getPrototypeOf(value);
+	return prototype === Object.prototype || prototype === null;
+};
 
 export const kindOf = (value: unknown): string =>
 	value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
