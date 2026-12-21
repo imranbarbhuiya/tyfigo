@@ -207,7 +207,9 @@ The [config-dir example](https://github.com/imranbarbhuiya/tyfigo/tree/main/exam
 
 ## The loaded value
 
-- The value is the merged config (or the schema's output), deep-frozen with `Object.freeze`.
+- The value is the merged config (or the schema's output), deep-frozen with `Object.freeze`: every plain object and array.
+  Other objects a schema or `overrides` puts in it, such as a `Date`, a `URL`, a `Map` or a class instance, are left as they
+  are, because freezing can't stop `date.setTime()` or `map.set()`. Copy one before you change it.
 - Its type is `readonly` all the way down.
 - A direct import resolves once, when the module is first evaluated. `load()` resolves each time you call it.
 

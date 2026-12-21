@@ -299,6 +299,10 @@ describe('schemas', () => {
 		expect(config.pattern).toBe(overrides.pattern);
 		expect(config.hosts.get('a')).toBe(1);
 		expect(config.clock).toBe(overrides.clock);
+		// Freezing can't make these immutable, and they belong to the caller.
+		expect(Object.isFrozen(overrides.clock)).toBe(false);
+		expect(Object.isFrozen(overrides.hosts)).toBe(false);
+		expect(Object.isFrozen(config)).toBe(true);
 	});
 
 	it('locates problems and schema issues in overrides by their path', async () => {

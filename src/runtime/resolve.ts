@@ -5,6 +5,7 @@ import { configSource } from './source.ts';
 
 import {
 	formatProblems,
+	isPlainObject,
 	overridesFile,
 	overridesName,
 	pathKey,
@@ -31,8 +32,13 @@ export class ConfigModuleError extends Error {
 
 export type ConfigModuleOptions = ResolveOptions;
 
+/**
+ * Freezes plain objects and arrays all the way down. Any other object, such as a `Date`, a `Map` or a class instance from a
+ * schema transform or `overrides`, is left as it is: `Object.freeze` can't stop `setTime()` or `set()`, and the object may
+ * belong to the caller.
+ */
 export const deepFreeze = <T>(value: T): T => {
-	if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
+	if ((Array.isArray(value) || isPlainObject(value)) && !Object.isFrozen(value)) {
 		Object.freeze(value);
 		for (const item of Object.values(value)) deepFreeze(item);
 	}
