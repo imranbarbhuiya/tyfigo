@@ -9,6 +9,7 @@ import { init, initFormats, initSchemas } from './init.ts';
 import { usage } from './usage.ts';
 
 import { formatPath } from '../core/positions.ts';
+import { formatLocation } from '../core/problems.ts';
 
 import type { CheckResult, Diagnostic } from './check.ts';
 import type { LoadedContract } from './contracts.ts';
@@ -86,7 +87,7 @@ const check = async (args: readonly string[], io: Io): Promise<number> => {
 	let output = '';
 	for (const result of results) {
 		for (const item of result.diagnostics.map(diagnostic)) {
-			output += `${item.file}:${item.line}:${item.column} [${item.code}] ${item.message}\n`;
+			output += `${formatLocation(item)} [${item.code}] ${item.message}\n`;
 		}
 		output += `${summary(result)}\n`;
 	}

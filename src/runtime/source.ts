@@ -5,6 +5,10 @@ import type { Path } from '../core/positions.ts';
  */
 export const configSource = Symbol.for('tyfigo.source');
 
+/**
+ * `line` and `column` are 1-based. A value set by the `overrides` option has no text: `file` is its path, such as
+ * `overrides.server.port`, and `line` and `column` are 0.
+ */
 export interface SourcePosition {
 	readonly file: string;
 	readonly line: number;

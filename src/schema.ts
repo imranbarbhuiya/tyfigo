@@ -1,4 +1,5 @@
 import { formatPath } from './core/positions.ts';
+import { formatLocation } from './core/problems.ts';
 import { createRedactor } from './core/redact.ts';
 import { getConfigSource } from './runtime/source.ts';
 
@@ -88,7 +89,7 @@ const locateIssue = (source: ConfigSource, path: readonly PropertyKey[]): string
 	const end = path.findIndex((segment) => typeof segment === 'symbol');
 	const keys = (end === -1 ? path : path.slice(0, end)) as readonly (string | number)[];
 	const position = source.position(keys);
-	return position ? `${position.file}:${position.line}:${position.column}` : source.file;
+	return position ? formatLocation(position) : source.file;
 };
 
 export interface ValidateOptions {

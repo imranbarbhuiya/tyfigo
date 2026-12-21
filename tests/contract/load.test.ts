@@ -301,6 +301,42 @@ describe('schemas', () => {
 		expect(config.clock).toBe(overrides.clock);
 	});
 
+	it('locates problems and schema issues in overrides by their path', async () => {
+		const root = await makeProject(files);
+		const file = join(root, 'config/app.config.yaml');
+		const options = { env: {}, envFiles: false };
+		const strict = errorOf(() =>
+			defineConfig({ file, env }).loadSync({
+				...options,
+				overrides: JSON.parse(
+					'{ "server": { "nope": 1, "port": "${MISSING_PORT}" }, "__proto__": {} }',
+				) as Record<string, unknown>,
+			}),
+		);
+		expect(strict.message.split('\n').slice(1)).toEqual([
+			"overrides.__proto__ - Unsafe key '__proto__' (unsafe-key)",
+			"overrides.server.nope - 'server.nope' is not in app.config.yaml; layers can only override existing keys (unknown-key)",
+			"overrides.server.port - Environment variable 'MISSING_PORT' is not declared in the contract's env (unknown-variable)",
+		]);
+		expect((strict as ConfigModuleError).problems[0]).toMatchObject({
+			file: 'overrides.__proto__',
+			line: 0,
+			column: 0,
+		});
+
+		const schema = z.object({ server: z.object({ port: z.number().max(10) }) });
+		const issue = errorOf(() =>
+			defineConfig({ file, schema }).loadSync({ ...options, overrides: { server: { port: 80 } } }),
+		);
+		expect((issue as ConfigValidationError).issues).toEqual([
+			{
+				path: ['server', 'port'],
+				message: expect.stringMatching(/^Too big/u),
+				location: 'overrides.server.port',
+			},
+		]);
+	});
+
 	it('allows asynchronous schemas only in load', async () => {
 		const root = await makeProject(files);
 		const file = join(root, 'config/app.config.yaml');

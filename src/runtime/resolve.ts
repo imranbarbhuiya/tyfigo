@@ -5,6 +5,8 @@ import { configSource } from './source.ts';
 
 import {
 	formatProblems,
+	overridesFile,
+	overridesName,
 	pathKey,
 	processEnv,
 	resolveConfigSources,
@@ -59,6 +61,9 @@ export const sourceOf = (result: ResolvedConfig): ConfigSource => {
 			for (let depth = path.length; depth >= 0; depth--) {
 				const span = result.positions.get(pathKey(path.slice(0, depth)));
 				if (!span) continue;
+				if (span.file === overridesFile) {
+					return { file: overridesName(path.slice(0, depth)), line: 0, column: 0 };
+				}
 				const index = indexes.get(span.file);
 				if (!index) return undefined;
 				// A scalar is located at its value. An object or array, or the nearest ancestor of a path the file doesn't

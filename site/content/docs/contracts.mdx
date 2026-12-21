@@ -85,6 +85,11 @@ const config = await contract.load({
 - Problems in the files or the environment throw a `ConfigModuleError` with every problem, each with `file`, `line`,
   `column`, `message` and `code`.
 - Schema issues throw a `ConfigValidationError` with every issue and the `file:line:column` the value came from.
+- A problem or issue in `overrides` is located by its path instead, with `line` and `column` 0:
+
+  ```txt
+  overrides.server.nope - 'server.nope' is not in app.config.yaml; layers can only override existing keys (unknown-key)
+  ```
 
 See [Errors](/docs/errors). No message contains a value from an environment variable or a `.env` file.
 

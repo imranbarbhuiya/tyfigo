@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import process from 'node:process';
 
 import { readEnv } from './core/env.ts';
+import { formatLocation } from './core/problems.ts';
 import { createRedactor } from './core/redact.ts';
 
 import type { EnvVariables } from './core/env.ts';
@@ -28,7 +29,7 @@ export const envInput = (options: LoadEnvOptions) => {
 		issues: result.problems.map((problem) => ({
 			path: [],
 			message: problem.message,
-			location: `${problem.file}:${problem.line}:${problem.column}`,
+			location: formatLocation(problem),
 		})),
 	};
 	return { value: result.variables, validation };

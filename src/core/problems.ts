@@ -1,3 +1,5 @@
+import { OverridesSource } from './positions.ts';
+
 import type { SourceIndex } from './positions.ts';
 
 export type ProblemCode =
@@ -24,7 +26,8 @@ export type ProblemCode =
 
 /**
  * Something wrong with a config file. `start` and `length` are UTF-8 byte offsets, `line` and `column` are 1-based and
- * `column` counts UTF-16 code units.
+ * `column` counts UTF-16 code units. A problem in the `overrides` option has no text: its `file` is the override's path, such
+ * as `overrides.server.port`, and `line` and `column` are 0.
  */
 export interface Problem {
 	readonly file: string;
@@ -43,7 +46,14 @@ export const problemAt = (
 	length: number,
 	code: ProblemCode,
 	message: string,
-): Problem => ({ file, start, length, ...source.lineColumn(start), message, code });
+): Problem => ({
+	file: source instanceof OverridesSource ? source.name(start) : file,
+	start,
+	length,
+	...source.lineColumn(start),
+	message,
+	code,
+});
 
 export const fileProblem = (file: string, code: ProblemCode, message: string): Problem => ({
 	file,
@@ -55,7 +65,13 @@ export const fileProblem = (file: string, code: ProblemCode, message: string): P
 	code,
 });
 
+/**
+ * `file:line:column`, or the file alone for a location without text, such as `overrides.server.port`.
+ */
+export const formatLocation = ({ file, line, column }: { file: string; line: number; column: number }): string =>
+	line === 0 ? file : `${file}:${line}:${column}`;
+
 export const formatProblem = (problem: Problem): string =>
-	`${problem.file}:${problem.line}:${problem.column} - ${problem.message} (${problem.code})`;
+	`${formatLocation(problem)} - ${problem.message} (${problem.code})`;
 
 export const formatProblems = (problems: readonly Problem[]): string => problems.map(formatProblem).join('\n');

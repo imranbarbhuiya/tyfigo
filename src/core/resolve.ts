@@ -7,7 +7,7 @@ import { configFileDescription, parseConfigPath } from './formats/index.ts';
 import { allowLocal, discoverLayers, mountedFiles } from './layers.ts';
 import { locate, mergeLayer } from './merge.ts';
 import { isPlainObject, resolvePlaceholders, scanPlaceholders, typeSample } from './placeholders.ts';
-import { pathKey, SourceIndex } from './positions.ts';
+import { OverridesSource, overridesName, pathKey, SourceIndex } from './positions.ts';
 import { fileProblem } from './problems.ts';
 import { createRedactor } from './redact.ts';
 
@@ -17,7 +17,7 @@ import type { LayerFile } from './layers.ts';
 import type { LocatedSpan, MergeLayer, MergeOptions } from './merge.ts';
 import type { PlaceholderHooks } from './placeholders.ts';
 import type { Path, Span } from './positions.ts';
-import type { Problem } from './problems.ts';
+import type { Problem, ProblemCode } from './problems.ts';
 import type { Redact } from './redact.ts';
 
 export interface ResolveOptions extends EnvOptions {
@@ -86,16 +86,26 @@ const missingBase = (file: string, dir: string | undefined) =>
 		? `Cannot find ${file}, or ${basename(file)} in the mounted config directory`
 		: `Cannot find ${file}. Copy the config files there, for example next to a bundled app, or set TYFIGO_CONFIG_DIR to the directory that has ${basename(file)}.`;
 
+export const overridesFile = '<overrides>';
+
 const overrideLayer = (overrides: Readonly<Record<string, unknown>>, problems: Problem[]): MergeLayer => {
-	const file = '<overrides>';
-	const source = new SourceIndex('');
+	const paths: Path[] = [];
 	const positions = new Map<string, Span>();
 	const active = new Set<object>();
+	const report = (path: Path, code: ProblemCode, message: string) =>
+		problems.push({ ...fileProblem(overridesName(path), code, message), line: 0, column: 0 });
 	const visit = (value: unknown, path: Path): unknown => {
-		positions.set(pathKey(path), source.span(path, [0, 0], [0, 0]));
+		positions.set(pathKey(path), {
+			path,
+			keyStart: paths.length,
+			keyLength: 0,
+			valueStart: paths.length,
+			valueLength: 0,
+		});
+		paths.push(path);
 		if (!Array.isArray(value) && !isPlainObject(value)) return value;
 		if (active.has(value)) {
-			problems.push(fileProblem(file, 'cyclic-value', 'Cyclic override'));
+			report(path, 'cyclic-value', 'Cyclic override');
 			return undefined;
 		}
 		active.add(value);
@@ -104,7 +114,7 @@ const overrideLayer = (overrides: Readonly<Record<string, unknown>>, problems: P
 		else {
 			const object: Record<string, unknown> = {};
 			for (const [key, item] of Object.entries(value)) {
-				if (isUnsafeKey(key)) problems.push(fileProblem(file, 'unsafe-key', `Unsafe key '${key}'`));
+				if (isUnsafeKey(key)) report([...path, key], 'unsafe-key', `Unsafe key '${key}'`);
 				else object[key] = visit(item, [...path, key]);
 			}
 			result = object;
@@ -112,7 +122,8 @@ const overrideLayer = (overrides: Readonly<Record<string, unknown>>, problems: P
 		active.delete(value);
 		return result;
 	};
-	return { file, source, positions, value: visit(overrides, []) };
+	const value = visit(overrides, []);
+	return { file: overridesFile, source: new OverridesSource(paths), positions, value };
 };
 
 /**

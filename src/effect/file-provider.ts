@@ -3,6 +3,7 @@ import { ConfigProvider, Effect } from 'effect';
 import { ConfigError } from './load.ts';
 import { configProvider } from './provider.ts';
 
+import { formatLocation } from '../core/problems.ts';
 import { resolveConfig } from '../core/resolve.ts';
 
 import type { ResolveOptions } from '../core/resolve.ts';
@@ -24,7 +25,7 @@ export const configProviderFromFile = Effect.fn('configProviderFromFile')(functi
 			issues: result.problems.map((problem) => ({
 				path: [],
 				message: `${problem.message} (${problem.code})`,
-				location: `${problem.file}:${problem.line}:${problem.column}`,
+				location: formatLocation(problem),
 			})),
 		});
 	}
