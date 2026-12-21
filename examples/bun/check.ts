@@ -10,7 +10,7 @@ const tyfigo = (...args: string[]) => execFileSync('bun', [cli, ...args], { env,
 // Structural: every environment, without reading .env or the environment. REDIS_URL has no default.
 assert.match(tyfigo('check', 'config/app.ts'), /^ok {3}config\/app\.ts \(production\), 1 value unchecked$/mu);
 // Resolved: every value, with the example .env.
-assert.match(tyfigo('check', 'config/app.ts', '--env-file', '.env'), /^ok {3}config\/app\.ts \(production\)$/mu);
+assert.match(tyfigo('check', 'config/app.ts', '--dotenv', '.env'), /^ok {3}config\/app\.ts \(production\)$/mu);
 
 const output = execFileSync('bun', ['src/main.ts'], {
 	env: { ...env, APP_ENV: 'production', NODE_ENV: 'test' },

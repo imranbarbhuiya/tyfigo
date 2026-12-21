@@ -3,7 +3,7 @@ export const usage = `Usage: tyfigo <command> [options]
 Commands:
   check [contract...]           Check every environment of each contract
     --env <name>                Check only this environment (repeatable)
-    --env-file <path>           Resolve variables from this file (repeatable)
+    --dotenv <path>             Resolve variables from this file (repeatable)
     --process-env               Resolve variables from the process environment
     --format text|json          Output format (default: text)
 
@@ -17,7 +17,7 @@ Commands:
     --format yaml|toml|jsonc    Config format (default: yaml)
     --dir <path>                Directory to create them in (default: config)
 
-Without --env-file or --process-env, check is structural: it reads no .env file and no
+Without --dotenv or --process-env, check is structural: it reads no .env file and no
 environment, substitutes \${NAME:-default} defaults and leaves other values unchecked.
 
 Without contract paths, contracts come from contentMappers[].options.contracts in

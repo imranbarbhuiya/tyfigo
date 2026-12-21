@@ -10,7 +10,7 @@ const tyfigo = (...args: string[]) => execFileSync(process.execPath, [cli, ...ar
 // Structural: every environment, without reading .env or the environment. DATABASE_URL has no default.
 assert.match(tyfigo('check'), /^ok {3}config\/app\.ts \(production\), 1 value unchecked$/mu);
 // Resolved: every value, with the example .env.
-assert.match(tyfigo('check', '--env-file', '.env'), /^ok {3}config\/app\.ts \(production\)$/mu);
+assert.match(tyfigo('check', '--dotenv', '.env'), /^ok {3}config\/app\.ts \(production\)$/mu);
 
 const output = execFileSync(process.execPath, ['src/main.ts'], {
 	env: { ...env, NODE_ENV: 'production' },

@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import { imports, tyfigo } from './helpers.ts';
 
-import { main } from '../../src/cli/main.ts';
 import { makeProject } from '../helpers.ts';
 
 const secret = 'sentinel-secret-7f3a9c';
@@ -77,7 +76,7 @@ describe('tyfigo check, structural', () => {
 			[
 				'ok   config/app.ts (development), 3 values unchecked',
 				'ok   config/app.ts (production), 3 values unchecked',
-				'Unchecked values come from environment variables without a default. Check them with --env-file or --process-env.',
+				'Unchecked values come from environment variables without a default. Check them with --dotenv or --process-env.',
 				'',
 			].join('\n'),
 		);
@@ -94,7 +93,7 @@ describe('tyfigo check, structural', () => {
 			[
 				"config/app.production.config.yaml:2:9 [unknown-variable] Environment variable 'HOSTNAME' is not declared in the contract's env",
 				'fail config/app.ts (production): 1 problem, 3 values unchecked',
-				'Unchecked values come from environment variables without a default. Check them with --env-file or --process-env.',
+				'Unchecked values come from environment variables without a default. Check them with --dotenv or --process-env.',
 				'',
 			].join('\n'),
 		);
@@ -147,7 +146,7 @@ describe('tyfigo check, structural', () => {
 describe('tyfigo check, resolved', () => {
 	it('resolves exactly the given env files', async () => {
 		const root = await makeProject(fixture);
-		const result = tyfigo(['check', '--env-file', 'prod.env'], root);
+		const result = tyfigo(['check', '--dotenv', 'prod.env'], root);
 		expect(result.stdout).toBe('ok   config/app.ts (development)\nok   config/app.ts (production)\n');
 		expect(result.status).toBe(0);
 	});
@@ -164,12 +163,12 @@ describe('tyfigo check, resolved', () => {
 	it('never prints a secret', async () => {
 		const root = await makeProject(fixture);
 		for (const format of ['text', 'json']) {
-			const result = tyfigo(['check', '--env-file', 'bad.env', '--format', format], root);
+			const result = tyfigo(['check', '--dotenv', 'bad.env', '--format', format], root);
 			expect(result.status).toBe(1);
 			expect(result.stdout + result.stderr).not.toContain(secret);
 			expect(result.stdout).toContain('[redacted]');
 		}
-		const text = tyfigo(['check', '--env-file', 'bad.env', '--env', 'production'], root).stdout;
+		const text = tyfigo(['check', '--dotenv', 'bad.env', '--env', 'production'], root).stdout;
 		expect(text).toContain(
 			"config/app.config.yaml:8:8 [invalid-variable] Environment variable 'TOKEN' is invalid: rejected [redacted]",
 		);
@@ -180,7 +179,7 @@ describe('tyfigo check, resolved', () => {
 			...fixture,
 			'config/app.config.yaml': fixture['config/app.config.yaml'].replace('postgres://app', 'mysql://app'),
 		});
-		const result = tyfigo(['check', '--env-file', 'prod.env', '--env', 'production'], root, {});
+		const result = tyfigo(['check', '--dotenv', 'prod.env', '--env', 'production'], root, {});
 		expect(result.stdout).toContain(
 			'config/app.config.yaml:7:8 [schema] database.dsn: bad dsn mysql://app:[redacted]@db',
 		);
@@ -208,15 +207,11 @@ describe('tyfigo check, usage', () => {
 		expect(tyfigo([], root).status).toBe(2);
 		expect(tyfigo(['--help'], root)).toMatchObject({ status: 0, stdout: expect.stringContaining('Usage: tyfigo') });
 	});
-});
 
-describe('tyfigo check, in process', () => {
-	// Node itself rejects a missing `--env-file` anywhere in its argv, before the CLI runs, so this runs in process.
 	it('exits 2 for an env file it cannot read', async () => {
 		const root = await makeProject(fixture);
-		let stderr = '';
-		const io = { cwd: root, stdout: () => undefined, stderr: (text: string) => void (stderr += text) };
-		expect(await main(['check', '--env-file', 'missing.env'], io)).toBe(2);
-		expect(stderr).toContain('Cannot read env file missing.env');
+		const result = tyfigo(['check', '--dotenv', 'missing.env'], root);
+		expect(result.status).toBe(2);
+		expect(result.stderr).toContain('Cannot read env file missing.env');
 	});
 });

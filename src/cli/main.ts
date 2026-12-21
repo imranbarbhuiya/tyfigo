@@ -46,7 +46,7 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 const check = async (args: readonly string[], io: Io): Promise<number> => {
 	const { values, positionals } = parse(args, {
 		env: { type: 'string', multiple: true },
-		'env-file': { type: 'string', multiple: true },
+		dotenv: { type: 'string', multiple: true },
 		'process-env': { type: 'boolean' },
 		format: { type: 'string' },
 	});
@@ -54,7 +54,7 @@ const check = async (args: readonly string[], io: Io): Promise<number> => {
 	const contracts = await loadContracts(positionals, io.cwd);
 	const { structural, results } = await checkContracts(contracts, {
 		environments: values.env ?? [],
-		envFiles: values['env-file'] ?? [],
+		envFiles: values.dotenv ?? [],
 		processEnv: values['process-env'] ?? false,
 		cwd: io.cwd,
 	});
@@ -92,7 +92,7 @@ const check = async (args: readonly string[], io: Io): Promise<number> => {
 	}
 	if (structural && results.some((result) => result.unchecked > 0)) {
 		output +=
-			'Unchecked values come from environment variables without a default. Check them with --env-file or --process-env.\n';
+			'Unchecked values come from environment variables without a default. Check them with --dotenv or --process-env.\n';
 	}
 	io.stdout(output);
 	return failed ? 1 : 0;
