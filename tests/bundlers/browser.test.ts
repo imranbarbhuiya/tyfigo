@@ -21,7 +21,7 @@ import { makeProject } from '../helpers.ts';
 
 const pkg = usePackage();
 
-type Entry = 'config' | 'env' | 'effect-env' | 'namespace';
+type Entry = 'config' | 'env' | 'effect-env' | 'namespace' | 'contract';
 
 const files: Record<string, string> = {
 	...fixtureFiles,
@@ -38,6 +38,9 @@ const files: Record<string, string> = {
 		"import config from './client.config.yaml';\nimport { loadConfig, loadEnv } from 'tyfigo';\n\nconsole.log(config, loadConfig, loadEnv);\n",
 	'effect-env.js': "import { layerEnv as layer } from 'tyfigo/effect';\n\nconsole.log(layer);\n",
 	'namespace.js': "import * as tyfigo from 'tyfigo';\n\nconsole.log(tyfigo.loadEnvAsync);\n",
+	'contract.js': "import contract from './contract-file.js';\n\nconsole.log(contract.loadSync());\n",
+	'contract-file.js':
+		"import { defineConfig } from 'tyfigo';\n\nexport default defineConfig({ file: new URL('./client.config.yaml', import.meta.url) });\n",
 	'node-env.js': [
 		"import { loadEnv } from 'tyfigo';",
 		'',
@@ -130,6 +133,10 @@ describe.each(Object.entries(builds))('%s browser build', (_name, build) => {
 		['env', /env\.js:2:1 - loadEnv from 'tyfigo' reads files and environment variables with Node\.js/u],
 		['effect-env', /effect-env\.js:1:1 - layerEnv from 'tyfigo\/effect' reads files/u],
 		['namespace', /namespace\.js:1:1 - loadEnvAsync from 'tyfigo' reads files/u],
+		[
+			'contract',
+			/contract-file\.js:1:1 - defineConfig from 'tyfigo' declares a contract, and contracts are server-only/u,
+		],
 	] as const)('fails when %s.js imports a Node.js-only export', async (entry, error) => {
 		await expect(build(await makeBrowserFixture(), entry)).rejects.toThrow(error);
 	});

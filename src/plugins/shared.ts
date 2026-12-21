@@ -43,7 +43,7 @@ export interface WebpackLikeCompiler {
 export const isServerPlatform = (platform: WebpackLikePlatform): boolean => platform.node === true && !platform.web;
 
 const nodeOnlyExports: Readonly<Record<string, readonly string[]>> = {
-	tyfigo: ['loadEnv', 'loadEnvAsync'],
+	tyfigo: ['defineConfig', 'loadEnv', 'loadEnvAsync'],
 	'tyfigo/effect': ['loadEnv', 'layerEnv', 'configProviderFromFile', 'layerConfigProviderFromFile'],
 };
 
@@ -85,8 +85,12 @@ export const findNodeOnlyImports = (code: string, id: string): string[] => {
 		const before = code.slice(0, start);
 		const location = `${id}:${before.split('\n').length}:${start - before.lastIndexOf('\n')}`;
 		for (const name of used) {
+			const reason =
+				name === 'defineConfig'
+					? `${name} from '${source}' declares a contract, and contracts are server-only: they read files and environment variables with Node.js.`
+					: `${name} from '${source}' reads files and environment variables with Node.js, so it cannot run in a browser bundle.`;
 			messages.push(
-				`${location} - ${name} from '${source}' reads files and environment variables with Node.js, so it cannot run in a browser bundle. Call it in server code, or set the tyfigo plugin's target option to 'server' if this bundle runs on a server.`,
+				`${location} - ${reason} Call it in server code, or set the tyfigo plugin's target option to 'server' if this bundle runs on a server.`,
 			);
 		}
 	}

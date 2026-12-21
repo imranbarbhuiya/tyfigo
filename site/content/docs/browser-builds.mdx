@@ -106,5 +106,11 @@ Next.js with Turbopack reports it as an export that `tyfigo` doesn't have. `load
 browser. Bundlers that resolve the `browser` export condition get entries of `tyfigo` and `tyfigo/effect` without the
 Node.js-only exports, so a client bundle carries no Node.js code.
 
-[Contracts](/docs/contracts) read files and the environment, so the browser entry of `tyfigo` doesn't export `defineConfig`.
+[Contracts](/docs/contracts) read files and the environment, so they are server-only: the browser entry of `tyfigo` doesn't
+export `defineConfig`, and client code that imports a contract fails the build:
+
+```txt
+/srv/app/src/contract.ts:1:1 - defineConfig from 'tyfigo' declares a contract, and contracts are server-only: they read files and environment variables with Node.js. Call it in server code, or set the tyfigo plugin's target option to 'server' if this bundle runs on a server.
+```
+
 Load a contract in server code, and import a config file without placeholders directly in client code.
