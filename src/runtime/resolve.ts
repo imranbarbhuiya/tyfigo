@@ -1,4 +1,4 @@
-import { basename, join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import process from 'node:process';
 
 import { setConfigSource } from './source.ts';
@@ -121,21 +121,25 @@ export interface BundledConfig extends Pick<ResolveOptions, 'dir' | 'envFiles'> 
 
 /**
  * {@link resolveConfigModule} for a bundled server module: picks the inlined layers of the environment (`APP_ENV` or `NODE_ENV` unless the
- * bundle fixes it) and merges them with the `.env` files found from `process.cwd()` and the environment variables.
+ * bundle fixes it) and merges them with the `.env` files found from `process.cwd()` and the environment variables. The layers'
+ * project-relative paths resolve against `process.cwd()`, so problems and the config's source name absolute paths.
  */
 export const resolveBundledConfigModule = (bundle: BundledConfig): unknown => {
 	const env = processEnv();
 	const environment = selectEnvironment(env, bundle.environment);
+	const cwd = process.cwd();
 	return toModule(
 		resolveConfigSources(
-			bundle.file,
-			bundle.layers.filter((layer) => layer.environment === undefined || layer.environment === environment),
+			resolve(cwd, bundle.file),
+			bundle.layers
+				.filter((layer) => layer.environment === undefined || layer.environment === environment)
+				.map((layer) => ({ ...layer, file: resolve(cwd, layer.file) })),
 			{
 				environment,
 				env,
 				dir: bundle.dir,
 				envFiles: bundle.envFiles,
-				envFrom: join(process.cwd(), basename(bundle.file)),
+				envFrom: join(cwd, basename(bundle.file)),
 			},
 		),
 	);

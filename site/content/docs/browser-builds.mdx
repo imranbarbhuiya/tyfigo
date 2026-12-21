@@ -87,7 +87,9 @@ When the server starts, the bundle also:
   `.env.<env>`, `.env.local` (not in `test`) and `.env.<env>.local`.
 
 A missing variable, or one that doesn't read as its placeholder's type, is not a build error; it fails when the server starts.
-Paths of the build machine are not baked in.
+Paths of the build machine are not baked in: the bundle keeps each layer's path relative to the project root, and resolves it
+against the working directory when the server starts, so problems and `getConfigSource(config)` name absolute paths such as
+`/app/config/app.production.config.yaml`.
 
 Every environment file is checked when the bundle builds, so a bad `app.staging.config.yaml` fails a build you meant for
 production. In watch mode, editing any of the inlined files rebuilds the bundle. A new environment file is picked up by the
