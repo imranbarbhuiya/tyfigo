@@ -105,7 +105,9 @@ The content mapper types a whole placeholder of a declared variable as the decod
 layer, and checks that type at its path. With a default the variable always has a value, so the type leaves out `undefined`
 and `null`: `${PORT:-3000}` with `z.coerce.number().optional()` is a `number`. tsc doesn't check that the default text decodes, because
 only the decoder knows (`z.stringbool()` accepts `1`, `y` and `enabled`). [`tyfigo check`](/docs/cli#structural-mode) decodes
-every default and reports one the decoder rejects as an `invalid-variable` problem at its line.
+every default and reports one the decoder rejects as an `invalid-variable` problem at its line. In a contract without a
+schema, it also reports a default that decodes to `undefined` or `null`, since the type says the value is set; `load()`
+still returns it.
 
 - A placeholder inside a longer string (`url: http://localhost:${PORT}`) is substituted as text and stays a string.
 - A placeholder of a variable that is not in `env` is an `unknown-variable` problem.

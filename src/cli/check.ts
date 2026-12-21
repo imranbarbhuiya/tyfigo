@@ -230,7 +230,7 @@ export const checkContracts = async (
 				? options.environments
 				: (contract.environments ?? [undefined, ...(structural ? discoverEnvironments(contract.file) : [])]);
 		for (const environment of environments) {
-			const settings = { environment, env, envFiles: false, local: false, structural };
+			const settings = { environment, env, envFiles: false, local: false, structural, setDefaults: true };
 			try {
 				results.push({ contract: contract.path, ...(await runAsync(checkSteps(contract, settings))) });
 			} catch (error) {

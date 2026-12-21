@@ -304,7 +304,7 @@ export default defineConfig({
 		});
 	});
 
-	it('strips many unchecked paths in one walk', { timeout: 30_000 }, async () => {
+	it('strips many unchecked paths in one walk', { timeout: 150_000 }, async () => {
 		const count = 20_000;
 		const root = await makeProject({
 			'package.json': '{ "type": "module" }',
@@ -317,7 +317,8 @@ export default defineConfig({ file: new URL('./app.config.yaml', import.meta.url
 		});
 		const started = performance.now();
 		const result = tyfigo(['check', 'config/app.ts'], root);
-		expect(performance.now() - started).toBeLessThan(30_000);
+		// About 3 s alone; the quadratic version took more than 5 minutes, so the bound leaves room for a loaded machine.
+		expect(performance.now() - started).toBeLessThan(120_000);
 		expect(result.status).toBe(0);
 		expect(result.stdout).toContain(`${count} values unchecked`);
 	});
@@ -349,6 +350,29 @@ export default defineConfig({ file: new URL('./app.config.yaml', import.meta.url
 					`config/app.config.yaml:1:5 [invalid-variable] Environment variable 'S1' is invalid: Invalid option: expected one of "true"|"1"|"yes"|"on"|"y"|"enabled"|"false"|"0"|"no"|"off"|"n"|"disabled"`,
 					"config/app.production.config.yaml:1:4 [invalid-variable] Environment variable 'N' is invalid: Invalid input: expected number, received string",
 					'fail config/app.ts (production): 2 problems',
+					'',
+				].join('\n'),
+			);
+			expect(result.status).toBe(1);
+		});
+
+		it('is reported when it decodes to nothing in a contract without a schema', async () => {
+			const root = await makeProject({
+				'package.json': '{ "type": "module" }',
+				'config/app.ts': `import { defineConfig } from '${imports.tyfigo}';
+import { z } from '${imports.zod}';
+export default defineConfig({
+	file: new URL('./app.config.yaml', import.meta.url),
+	env: { S: z.preprocess((value) => value || undefined, z.url().optional()) },
+});
+`,
+				'config/app.config.yaml': 'dsn: ${S:-}\n',
+			});
+			const result = tyfigo(['check', 'config/app.ts'], root);
+			expect(result.stdout).toBe(
+				[
+					"config/app.config.yaml:1:6 [invalid-variable] The default of environment variable 'S' decodes to undefined, but a placeholder with a default is typed as set",
+					'fail config/app.ts (no environment): 1 problem',
 					'',
 				].join('\n'),
 			);

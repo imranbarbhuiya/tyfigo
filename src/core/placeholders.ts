@@ -39,12 +39,13 @@ export interface PlaceholderInput extends PlaceholderSource, PlaceholderHooks {
 export interface PlaceholderHooks {
 	/**
 	 * The variables a contract declares. Any other placeholder name is an `unknown-variable` problem. A whole-value placeholder of a
-	 * declared variable keeps its resolved string, skips type conversion and is passed to `decode`.
+	 * declared variable keeps its resolved string, skips type conversion and is passed to `decode`, with `fromDefault` set when
+	 * the variable was unset or empty and the `${NAME:-default}` text was used.
 	 */
 	readonly declared?:
 		| {
 				readonly names: ReadonlySet<string>;
-				readonly decode: (path: Path, name: string, text: string) => void;
+				readonly decode: (path: Path, name: string, text: string, fromDefault: boolean) => void;
 		  }
 		| undefined;
 	/**
@@ -293,7 +294,7 @@ export const resolvePlaceholders = (input: PlaceholderInput): PlaceholderResult 
 		const failed = problems.length > reported;
 		const [, name = ''] = whole;
 		if (!failed && input.declared?.names.has(name)) {
-			input.declared.decode(path, name, resolved);
+			input.declared.decode(path, name, resolved, substituted.length === 0);
 			return resolved;
 		}
 		return convert(whole, resolved, path, failed);

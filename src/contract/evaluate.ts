@@ -31,6 +31,11 @@ export interface EvaluateOptions extends ContractLoadOptions {
 	 * them as missing.
 	 */
 	readonly structural?: boolean | undefined;
+	/**
+	 * Report a declared default that decodes to `undefined` or `null` in a contract without a schema. The content mapper types a
+	 * placeholder with a default as set, so `tyfigo check` holds the config to that.
+	 */
+	readonly setDefaults?: boolean | undefined;
 }
 
 /**
@@ -152,18 +157,18 @@ export function* evaluate(contract: ContractData, options: EvaluateOptions = {})
 				? new Map(Object.entries(contract.env).map(([name, schema]) => [name, () => outputKind(schema)]))
 				: undefined,
 	});
-	const decodes: { path: Path; name: string; text: string }[] = [];
+	const decodes: { path: Path; name: string; text: string; fromDefault: boolean }[] = [];
 	const unchecked: Path[] = [];
 	const resolved = resolveMerged(merged, {
 		declared: contract.env && {
 			names: new Set(Object.keys(contract.env)),
-			decode: (path, name, text) => decodes.push({ path, name, text }),
+			decode: (path, name, text, fromDefault) => decodes.push({ path, name, text, fromDefault }),
 		},
 		onUnresolved: options.structural ? (path) => unchecked.push(path) : undefined,
 	});
 	const problems = [...resolved.problems];
 	let value = resolved.value;
-	for (const { path, name, text } of decodes) {
+	for (const { path, name, text, fromDefault } of decodes) {
 		const schema = contract.env?.[name];
 		if (!schema) continue;
 		const result = yield {
@@ -179,6 +184,22 @@ export function* evaluate(contract: ContractData, options: EvaluateOptions = {})
 					path,
 					'invalid-variable',
 					`Environment variable '${name}' is invalid: ${messages}`,
+				),
+			);
+		} else if (
+			options.setDefaults &&
+			fromDefault &&
+			(result.value === undefined || result.value === null) &&
+			contract.schema === undefined
+		) {
+			// Without a schema, the mapper types a defaulted placeholder as set, so a default that decodes to nothing would
+			// type-check and then be missing at run time.
+			problems.push(
+				problemAtPath(
+					merged,
+					path,
+					'invalid-variable',
+					`The default of environment variable '${name}' decodes to ${String(result.value)}, but a placeholder with a default is typed as set`,
 				),
 			);
 		} else value = setAt(value, path, result.value);
