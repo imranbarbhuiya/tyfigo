@@ -13,6 +13,7 @@
 	"contentMappers": [
 		{
 			"package": "tyfigo",
+			"options": { "contracts": { "config/app.config.toml": "config/app.ts" } },
 			"extensions": [
 				".config.yaml",
 				".config.yml",
