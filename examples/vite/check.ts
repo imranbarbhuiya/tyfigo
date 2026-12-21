@@ -11,7 +11,7 @@ assert.doesNotMatch(client, /localhost:5173/);
 assert.doesNotMatch(client, /example-only-not-a-secret/);
 
 const output = execFileSync(process.execPath, ['dist/server/server.js'], {
-	env: { PATH: process.env.PATH, NODE_ENV: 'production' },
+	env: { PATH: process.env.PATH, APP_ENV: 'production', NODE_ENV: 'test' },
 	encoding: 'utf8',
 });
 assert.deepEqual(JSON.parse(output), { port: 8080, compression: true, hasSecret: true });

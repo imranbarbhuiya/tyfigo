@@ -13,6 +13,10 @@ export interface SourcePosition {
 
 export interface ConfigSource {
 	/**
+	 * Removes substituted environment strings from schema issues.
+	 */
+	readonly redact?: (message: string) => string;
+	/**
 	 * The base config file, as an absolute path.
 	 */
 	readonly file: string;

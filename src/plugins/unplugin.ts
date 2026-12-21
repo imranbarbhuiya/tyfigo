@@ -4,7 +4,7 @@ import { createUnplugin } from 'unplugin';
 
 import { findNodeOnlyImports, isServerPlatform, loadConfigImport, tyfigoImportPattern } from './shared.ts';
 
-import { configPathPattern } from '../core/index.ts';
+import { configPathPattern, processEnv } from '../core/index.ts';
 
 import type { LoadOptions } from '../runtime/load.ts';
 import type { TyfigoPluginOptions, WebpackLikeCompiler } from './shared.ts';
@@ -66,8 +66,12 @@ export const unpluginFactory: UnpluginFactory<TyfigoPluginOptions | undefined, f
 					target,
 					bundle: detected.bundle,
 					environment:
-						options.environment ?? (target === 'server' && detected.bundle ? undefined : detected.mode),
+						options.environment ??
+						(target === 'server' && detected.bundle ? undefined : processEnv().APP_ENV || detected.mode),
 					runtime: options.runtime,
+					dir: options.dir,
+					envFiles: options.envFiles,
+					local: options.local,
 				});
 				for (const file of result.watchFiles) {
 					if (viteServer && !existsSync(file)) {

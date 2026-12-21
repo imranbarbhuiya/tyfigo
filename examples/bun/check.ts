@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import process from 'node:process';
 
 const output = execFileSync('bun', ['src/main.ts'], {
-	env: { PATH: process.env.PATH, NODE_ENV: 'production' },
+	env: { PATH: process.env.PATH, APP_ENV: 'production', NODE_ENV: 'test' },
 	encoding: 'utf8',
 });
 

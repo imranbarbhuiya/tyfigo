@@ -86,6 +86,6 @@ export const configDirectoryFixture = {
 };
 
 export const configDirectoryMerged = {
-	config: { port: 8_080, name: 'local', db: { pool: 20 } },
+	config: { port: 8_080, name: 'app', db: { pool: 20 } },
 	cache: { ttl: 60 },
 };

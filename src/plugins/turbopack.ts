@@ -13,6 +13,8 @@ export const loaderPath = fileURLToPath(new URL(`loader${extname(import.meta.url
 
 export const loaderOptions = (options: Omit<TyfigoPluginOptions, 'target'>, target: LoadTarget) => ({
 	target,
+	...(options.dir === undefined ? {} : { dir: options.dir }),
+	...(options.envFiles === undefined ? {} : { envFiles: options.envFiles }),
 	...(options.environment === undefined ? {} : { environment: options.environment }),
 	...(options.runtime === undefined ? {} : { runtime: options.runtime }),
 });

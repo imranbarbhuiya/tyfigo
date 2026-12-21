@@ -6,7 +6,7 @@ import process from 'node:process';
 assert.doesNotMatch(readFileSync('dist/main.js', 'utf8'), /amqp:/);
 
 const output = execFileSync(process.execPath, ['dist/main.js'], {
-	env: { PATH: process.env.PATH, NODE_ENV: 'production' },
+	env: { PATH: process.env.PATH, APP_ENV: 'staging' },
 	encoding: 'utf8',
 });
 assert.deepEqual(JSON.parse(output), {

@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -74,4 +75,44 @@ describe('node --import tyfigo/register', () => {
 		expect(result.status).toBe(1);
 		expect(result.stderr).toMatch(badValue);
 	});
+});
+
+it('can import a base provided only at runtime by the mount', async () => {
+	const root = await makeProject({
+		'main.ts': "import config from './config/app.config.yaml'; console.log(JSON.stringify(config))",
+		'mounted/app.config.yaml': 'name: mounted',
+		'mounted/app.qa.config.yaml': 'name: qa',
+	});
+	vi.stubEnv('APP_ENV', 'qa');
+	vi.stubEnv('TYFIGO_CONFIG_DIR', join(root, 'mounted'));
+	const result = run('node', ['--import', register, 'main.ts'], root);
+	expect(result.stderr).toBe('');
+	expect(JSON.parse(result.stdout)).toEqual({ name: 'qa' });
+});
+
+it('rejects an unsafe APP_ENV without reflecting it', async () => {
+	const root = await makeProject(fixture);
+	vi.stubEnv('APP_ENV', '../../sentinel-secret');
+	const result = run('node', ['--import', register, 'main.ts'], root);
+	expect(result.status).toBe(1);
+	expect(result.stderr).toContain('invalid-environment');
+	expect(result.stderr).not.toContain('sentinel-secret');
+});
+
+it('loads the core and validates a Standard Schema with Effect unavailable', async () => {
+	const main = new URL('../../src/index.ts', import.meta.url).href;
+	const root = await makeProject({
+		...fixture,
+		'verify.ts': [
+			"import { registerHooks } from 'node:module';",
+			"registerHooks({ resolve(id, context, next) { if (id === 'effect' || id.startsWith('effect/')) throw new Error('unexpected Effect dependency'); return next(id, context); } });",
+			`const {loadConfig,loadEnv} = await import(${JSON.stringify(main)});`,
+			"const { default: config } = await import('./config/app.config.yaml');",
+			"const schema = { '~standard': { version: 1, vendor: 'test', validate: (value) => ({value}) } };",
+			'console.log(JSON.stringify([loadConfig(config,schema).port,loadEnv(schema,{env:{},envFiles:false})]));',
+		].join('\n'),
+	});
+	const result = run('node', ['--import', register, 'verify.ts'], root);
+	expect(result.stderr).toBe('');
+	expect(JSON.parse(result.stdout)).toEqual([9_090, {}]);
 });

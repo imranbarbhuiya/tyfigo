@@ -38,7 +38,7 @@ afterAll(async () => {
 const files = (clientConfig: string): Record<string, string> => ({
 	...fixtureFiles,
 	'package.json': '{ "name": "fixture", "private": true, "type": "module" }',
-	'next.config.mjs': `import { withTyfigo } from ${JSON.stringify(plugin)};\n\nexport default withTyfigo({}, { runtime: './runtime.mjs' });\n`,
+	'next.config.mjs': `import { withTyfigo } from ${JSON.stringify(plugin)};\n\nexport default withTyfigo({ experimental: { cpus: 1 } }, { runtime: './runtime.mjs' });\n`,
 	'app/layout.jsx':
 		'export default function Layout({ children }) {\n\treturn <html><body>{children}</body></html>;\n}\n',
 	'app/client.jsx': `'use client';\nimport config from '../${clientConfig}';\n\nexport function Client() {\n\treturn <p id="client">{JSON.stringify(config)}</p>;\n}\n`,
@@ -85,7 +85,7 @@ const readTree = async (directory: string): Promise<string> => {
 const quoted = (value: unknown) => JSON.stringify(value).replaceAll('"', '&quot;');
 
 describe.each([
-	['Turbopack', [], { name: 'local-client', theme: 'dark' }, /export loadEnv was not found/u],
+	['Turbopack', [], { name: 'base', theme: 'dark' }, /export loadEnv was not found/u],
 	[
 		'webpack',
 		['--webpack'],
@@ -99,7 +99,7 @@ describe.each([
 
 		const html = await readFile(join(fixture, '.next/server/app/index.html'), 'utf8');
 		expect(html).toContain(
-			quoted({ port: 3_000, secret: 'from-build-machine', name: 'local-server', tier: 'production' }),
+			quoted({ port: 3_000, secret: 'from-build-machine', name: 'production', tier: 'production' }),
 		);
 		expect(html).toContain(quoted(clientServerRender));
 

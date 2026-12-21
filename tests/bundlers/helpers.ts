@@ -143,18 +143,16 @@ export const runBundle = async (file: string, cwd: string, nodeEnv?: string): Pr
 export const expectServerOutput = async (file: string, fixture: string, environment?: string) => {
 	const output = await readFile(file, 'utf8');
 	expect(output).not.toContain(JSON.stringify(fixture).slice(0, -1));
-	expect(output).toContain('local-server');
+	expect(output).not.toContain('local-server');
 	if (environment === undefined) expect(output).toContain('staging');
 	else expect(output).not.toContain('staging');
 
 	const deploy = await makeProject({ '.env': 'SECRET=deployed', '.env.production': 'PORT=8080' });
 	await copyFile(file, join(deploy, basename(file)));
-	const production = { port: 8_080, secret: 'deployed', name: 'local-server', tier: 'production' };
+	const production = { port: 8_080, secret: 'deployed', name: 'production', tier: 'production' };
 	expect(await runBundle(basename(file), deploy, 'production')).toEqual(production);
 	expect(await runBundle(basename(file), deploy)).toEqual(
-		environment === undefined
-			? { port: 3_000, secret: 'deployed', name: 'local-server', tier: 'base' }
-			: production,
+		environment === undefined ? { port: 3_000, secret: 'deployed', name: 'base', tier: 'base' } : production,
 	);
 };
 
@@ -173,14 +171,14 @@ export const configDirectoryFiles: Record<string, string> = {
 };
 
 /**
- * Asserts that a server build of {@link configDirectoryFiles} adds the local file and reads `.env` files where it runs.
+ * Asserts that a server build of {@link configDirectoryFiles} excludes the local file and reads `.env` files where it runs.
  */
 export const expectConfigDirectoryServerOutput = async (server: string) => {
 	const deploy = await makeProject({ '.env.production': 'PORT=8080' });
 	await copyFile(server, join(deploy, 'server.mjs'));
 	expect(await runBundle('server.mjs', deploy, 'production')).toEqual({
 		port: 8_080,
-		name: 'local-server',
+		name: 'base',
 		tier: 'production',
 	});
 };

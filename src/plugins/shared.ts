@@ -3,15 +3,15 @@ import { load } from '../runtime/load.ts';
 
 import type { LoadOptions, LoadResult, LoadTarget } from '../runtime/load.ts';
 
-export interface TyfigoPluginOptions {
+export interface TyfigoPluginOptions extends Pick<LoadOptions, 'local' | 'dir' | 'envFiles'> {
 	/**
 	 * Overrides the detected target. `browser` inlines the base and environment files and fails on placeholders and on imports of
-	 * `loadEnv` and the other exports that need Node.js. `server` inlines the base, local and every environment's files, and picks
+	 * `loadEnv` and the other exports that need Node.js. `server` inlines the base and every environment's files, and picks
 	 * the environment's files and reads `.env` files and environment variables when the bundle runs.
 	 */
 	readonly target?: LoadTarget | undefined;
 	/**
-	 * The environment name. A server bundle reads `NODE_ENV` when it starts unless this is set, which fixes it. Browser builds
+	 * The environment name. A server bundle reads `APP_ENV` then `NODE_ENV` when it starts unless this is set, which fixes it. Browser builds
 	 * and the Vite dev server default to the bundler's mode where it has one (Vite, webpack, Rspack, Rsbuild), otherwise `NODE_ENV`.
 	 */
 	readonly environment?: string | undefined;
