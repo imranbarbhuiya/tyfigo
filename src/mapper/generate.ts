@@ -525,7 +525,7 @@ const missingBase = (writer: Writer, file: string, base: string, schemaless: boo
 			? "Base file names can't contain dots unless the mapper's contracts option names them."
 			: isFile(base)
 				? 'The base file exists but could not be typed.'
-				: 'The base file is missing.';
+				: `The base file is missing. If ${basename(file)} is itself a base file, base names can't contain dots unless a contract maps them.`;
 	const message = `tyfigo${diagnosticCodes['file-not-found']}: Cannot read ${basename(base)}, the base file that ${basename(file)} layers on. ${reason}`;
 	// A failed import is an error type, which turns any conditional type it appears in into `any`. Its keys are still those of
 	// `any`, and only they include `symbol`.

@@ -527,7 +527,7 @@ describe('content mapper', () => {
 		expect(result).toEqual({
 			status: 2,
 			output: [
-				`app.staging.config.toml(1,1): error TS1360: Type '"tyfigo1003: Cannot read app.config.toml, the base file that app.staging.config.toml layers on. The base file is missing."' does not satisfy the expected type 'never'.`,
+				`app.staging.config.toml(1,1): error TS1360: Type '"tyfigo1003: Cannot read app.config.toml, the base file that app.staging.config.toml layers on. The base file is missing. If app.staging.config.toml is itself a base file, base names can't contain dots unless a contract maps them."' does not satisfy the expected type 'never'.`,
 			],
 		});
 	});
@@ -753,7 +753,7 @@ describe('content mapper', () => {
 		expect(result).toEqual({
 			status: 2,
 			output: [
-				`my.app.config.yaml(1,1): error TS1360: Type '"tyfigo1003: Cannot read my.config.yaml, the base file that my.app.config.yaml layers on. The base file is missing."' does not satisfy the expected type 'never'.`,
+				`my.app.config.yaml(1,1): error TS1360: Type '"tyfigo1003: Cannot read my.config.yaml, the base file that my.app.config.yaml layers on. The base file is missing. If my.app.config.yaml is itself a base file, base names can't contain dots unless a contract maps them."' does not satisfy the expected type 'never'.`,
 			],
 		});
 	});

@@ -173,7 +173,9 @@ describe.each(cases)('$format.name', ({ format, suffix, base, environment }) => 
 		const local = generateTypes(`/project/app.local${suffix}`, environment);
 		const environmentLocal = generateTypes(`/project/app.production.local${suffix}`, environment);
 		const named = (name: string) =>
-			environmentModule.text.replaceAll(`app.production${suffix} layers on`, `${name}${suffix} layers on`);
+			environmentModule.text
+				.replaceAll(`app.production${suffix} layers on`, `${name}${suffix} layers on`)
+				.replaceAll(`If app.production${suffix} is`, `If ${name}${suffix} is`);
 		expect(local.text).toBe(named('app.local'));
 		expect(environmentLocal.text).toBe(named('app.production.local'));
 	});
@@ -273,7 +275,7 @@ describe('yaml details', () => {
 				'',
 				'type Config = Base;',
 				'',
-				`(undefined as unknown as (symbol extends keyof Base ? "tyfigo1003: Cannot read app.config.yaml, the base file that app.production.config.yaml layers on. The base file is missing." : never)) satisfies never;`,
+				`(undefined as unknown as (symbol extends keyof Base ? "tyfigo1003: Cannot read app.config.yaml, the base file that app.production.config.yaml layers on. The base file is missing. If app.production.config.yaml is itself a base file, base names can't contain dots unless a contract maps them." : never)) satisfies never;`,
 				'',
 				'declare const config: Config;',
 				'export default config;',
