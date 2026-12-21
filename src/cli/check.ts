@@ -50,8 +50,8 @@ export interface Incomplete {
 	 */
 	readonly message: string;
 	/**
-	 * The top-level keys the schema was run again without, so that issues elsewhere are still reported. Empty when the schema
-	 * threw then too, and every issue may be hidden.
+	 * The top-level keys the schema was run again without, so that issues elsewhere are still reported. Empty when the whole
+	 * config is unchecked, so there was nothing to run the schema again on.
 	 */
 	readonly skipped: readonly (string | number)[];
 }
@@ -157,17 +157,20 @@ function* checkSteps(contract: LoadedContract, options: EvaluateOptions): Steps<
 			// keys that hold unchecked values, so that issues in the rest are still reported.
 			const message = resolved.redact(run.thrown);
 			const roots = [...new Set(unchecked.flatMap((path) => path.slice(0, 1)))];
-			const without = roots.map((key) => [key]);
-			const retry =
-				roots.length > 0 ? yield* runSchema(schema, stripUnchecked(partial, without), validation) : undefined;
-			if (retry && retry.thrown === undefined) {
+			if (roots.length === 0) {
+				// The root itself is unchecked, so nothing is left to check without it.
+				run = { issues: [], thrown: undefined };
+				incomplete = { message, skipped: [] };
+			} else {
+				const without = roots.map((key) => [key]);
+				const retry = yield* runSchema(schema, stripUnchecked(partial, without), validation);
+				// A throw without the unresolved values is independent of them. It stays an error diagnostic, even when
+				// --allow-incomplete was requested.
 				run = retry;
-				hidden = [...unchecked, ...without];
-				incomplete = { message, skipped: roots };
-			} else if (retry) {
-				// The throw is independent of the unresolved values. Keep the retry's throw so it becomes an error diagnostic,
-				// even when --allow-incomplete was requested.
-				run = retry;
+				if (retry.thrown === undefined) {
+					hidden = [...unchecked, ...without];
+					incomplete = { message, skipped: roots };
+				}
 			}
 		}
 		if (run.thrown !== undefined) {

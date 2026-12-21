@@ -258,6 +258,31 @@ export default defineConfig({
 			expect(result.status).toBe(1);
 		});
 
+		it('is incomplete when the whole config is unchecked, and exits 0 with --allow-incomplete', async () => {
+			const root = await makeProject({
+				'package.json': '{ "type": "module" }',
+				'config/app.ts': `import { defineConfig } from '${imports.tyfigo}';
+import { z } from '${imports.zod}';
+export default defineConfig({
+	file: new URL('./app.config.yaml', import.meta.url),
+	schema: z.unknown().transform((value) => new URL(String(value))),
+});
+`,
+				'config/app.config.yaml': '"${ROOT_URL}"\n',
+			});
+			const result = tyfigo(['check', 'config/app.ts'], root);
+			expect(result.stdout).toBe(
+				[
+					'config/app.ts [incomplete] The schema threw on the partial config: Invalid URL. Later checks were skipped, so issues may be hidden.',
+					'incomplete config/app.ts (no environment), 1 value unchecked',
+					'Unchecked values come from environment variables without a default. Check them with --dotenv or --process-env.',
+					'',
+				].join('\n'),
+			);
+			expect(result.status).toBe(1);
+			expect(tyfigo(['check', 'config/app.ts', '--allow-incomplete'], root).status).toBe(0);
+		});
+
 		it('does not let --allow-incomplete hide a throw from a checked value', async () => {
 			const root = await makeProject({
 				'package.json': '{ "type": "module" }',

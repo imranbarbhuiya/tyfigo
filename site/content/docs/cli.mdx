@@ -65,8 +65,9 @@ Without `--dotenv` and `--process-env`, `check` reads no `.env` file and no envi
 A parent transform can still throw because an unchecked key is absent. Then the result is incomplete: `check` runs the
 schema again without the top-level keys that hold unchecked values, reports the issues in the rest, and exits 1. If the
 schema throws then too, `check` reports that throw as an `error` diagnostic and it remains a failure even with
-`--allow-incomplete`. Pass `--allow-incomplete` to exit 0 only when the only failure is an incomplete result whose retry
-succeeds.
+`--allow-incomplete`. When the whole config is one unchecked placeholder, there is nothing left to check: the result is
+incomplete and later checks are skipped. Pass `--allow-incomplete` to exit 0 only when the only failure is an incomplete
+result whose retry succeeds, or that had nothing to retry.
 
 ```txt
 $ tyfigo check config/app.ts
