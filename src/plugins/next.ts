@@ -21,7 +21,8 @@ export interface WithTyfigoOptions extends Omit<TyfigoPluginOptions, 'target' | 
 	/**
 	 * Directory containing the Next.js project and its tsconfig, where content mappers are looked for. Defaults to the current
 	 * directory, so set it when `next build apps/web` runs from a monorepo root: `projectDir: import.meta.dirname`. If the
-	 * directory Next builds registers content mappers that weren't found here, the build fails and says so.
+	 * directory Next builds registers content mappers that weren't found here, the build fails and says so. Without it, the
+	 * check after the compile falls back to the tsconfig of the directory Next builds when the current directory has none.
 	 */
 	readonly projectDir?: string | undefined;
 	/**
@@ -107,7 +108,15 @@ export const withTyfigo = (nextConfig: NextConfig = {}, options: WithTyfigoOptio
 				`${built} registers content mappers, but withTyfigo looked for them in ${projectDir}, so Next's own type check is still on and fails on them. Pass the Next project's directory as projectDir, for example withTyfigo(config, { projectDir: import.meta.dirname }).`,
 			);
 		}
-		if (runTsc) await typeCheck(projectDir, resolvedTsconfigPath);
+		if (!runTsc) return;
+		if (existsSync(resolvedTsconfigPath)) return typeCheck(projectDir, resolvedTsconfigPath);
+		// Without projectDir, `next build apps/web` from a monorepo root finds no tsconfig in the current directory, so check
+		// the directory Next builds.
+		if (configuredProjectDir === undefined && existsSync(built)) return typeCheck(metadata.projectDir, built);
+		const tried = configuredProjectDir === undefined ? `${resolvedTsconfigPath} or ${built}` : resolvedTsconfigPath;
+		throw new Error(
+			`Type check failed: tsconfig not found: ${tried}. Pass the Next project's directory as projectDir, for example withTyfigo(config, { projectDir: import.meta.dirname }).`,
+		);
 	};
 	const compiler = { ...nextConfig.compiler, runAfterProductionCompile };
 	if (!hasMappers && !runTsc) return { ...config, compiler };

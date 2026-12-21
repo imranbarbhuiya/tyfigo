@@ -171,6 +171,17 @@ describe('next build with a content mapper in tsconfig.json', () => {
 	});
 });
 
+/**
+ * A monorepo root with TypeScript installed and no tsconfig, made the current directory, as for `next build apps/web`.
+ */
+const monorepo = async (files: Record<string, string>) => {
+	const root = await makeProject({ 'package.json': '{ "type": "module" }', ...files });
+	await mkdir(join(root, 'node_modules'));
+	await symlink(join(repository, 'node_modules/typescript'), join(root, 'node_modules/typescript'), 'dir');
+	vi.spyOn(process, 'cwd').mockReturnValue(root);
+	return root;
+};
+
 describe('withTyfigo', () => {
 	it('leaves the Next.js type check alone by default', async () => {
 		const runAfterProductionCompile = vi.fn();
@@ -288,6 +299,44 @@ describe('withTyfigo', () => {
 		await expect(typeCheck(project, 'missing.json')).rejects.toThrow(
 			`Type check failed: tsconfig not found: ${join(project, 'missing.json')}`,
 		);
+	});
+
+	describe('without projectDir, when Next builds apps/web from a monorepo root', () => {
+		afterEach(() => {
+			vi.restoreAllMocks();
+		});
+
+		it('type-checks the tsconfig of the directory Next builds', async () => {
+			const root = await monorepo({
+				'apps/web/tsconfig.json': JSON.stringify({
+					compilerOptions: { strict: true, noEmit: true, types: [] },
+					files: ['index.ts'],
+				}),
+				'apps/web/index.ts': "export const port: number = 'not-a-number';\n",
+			});
+			const web = join(root, 'apps/web');
+			const config = withTyfigo({}, { typeCheck: true });
+			await expect(
+				config.compiler?.runAfterProductionCompile?.({ projectDir: web, distDir: '.next' }),
+			).rejects.toThrow(
+				`Type check failed: tsc --noEmit --runExternalCode --project ${join(web, 'tsconfig.json')}`,
+			);
+			await writeFile(join(web, 'index.ts'), 'export const port: number = 3000;\n');
+			await expect(
+				config.compiler?.runAfterProductionCompile?.({ projectDir: web, distDir: '.next' }),
+			).resolves.toBeUndefined();
+		});
+
+		it('names projectDir when neither directory has a tsconfig', async () => {
+			const root = await monorepo({ 'apps/web/index.ts': 'export {};\n' });
+			const web = join(root, 'apps/web');
+			const config = withTyfigo({}, { typeCheck: true });
+			await expect(
+				config.compiler?.runAfterProductionCompile?.({ projectDir: web, distDir: '.next' }),
+			).rejects.toThrow(
+				`Type check failed: tsconfig not found: ${join(root, 'tsconfig.json')} or ${join(web, 'tsconfig.json')}. Pass the Next project's directory as projectDir, for example withTyfigo(config, { projectDir: import.meta.dirname }).`,
+			);
+		});
 	});
 
 	it('passes the configured absolute tsconfig to the post-build check', async () => {

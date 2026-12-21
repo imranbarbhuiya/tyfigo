@@ -41,6 +41,9 @@ Error: /repo/apps/web/tsconfig.json registers content mappers, but withTyfigo lo
 
 A `projectDir` whose tsconfig has no content mappers leaves Next's type check settings alone.
 
+With `typeCheck: true` and no `projectDir`, the check after the compile uses the tsconfig of the directory Next builds when
+the current directory has none. When neither has one, the build fails with a message that names `projectDir`.
+
 ## Server and client config
 
 From the [next example](https://github.com/imranbarbhuiya/tyfigo/tree/main/examples/next):
