@@ -160,6 +160,8 @@ describe('server build', () => {
 	});
 });
 
+const reported = (code: string) => findNodeOnlyImports(code, 'main.ts').map((message) => message.split(' reads ')[0]);
+
 describe('findNodeOnlyImports', () => {
 	it.each([
 		"import type { LoadEnvOptions } from 'tyfigo';",
@@ -167,8 +169,18 @@ describe('findNodeOnlyImports', () => {
 		"import { configProvider } from 'tyfigo/effect';",
 		"import { loadEnv } from 'tyfigo/runtime';",
 		"import * as tyfigo from 'tyfigo';\ntyfigo.loadConfig(config, schema);",
+		"const { loadConfig } = await import('tyfigo');\nconst loadEnvironment = 1;",
 	])('allows %s', (code) => {
 		expect(findNodeOnlyImports(code, 'main.ts')).toEqual([]);
+	});
+
+	it('reports Node.js-only names used through a dynamic import', () => {
+		expect(reported("const mod = await import('tyfigo');\nconsole.log(typeof mod.loadEnv);")).toEqual([
+			"main.ts:1:19 - loadEnv from 'tyfigo'",
+		]);
+		expect(reported('const a = 1;\nconst { configProviderFromFile } = await import ( "tyfigo/effect" );')).toEqual([
+			"main.ts:2:42 - configProviderFromFile from 'tyfigo/effect'",
+		]);
 	});
 
 	it('reports every Node.js-only import with its position', () => {
