@@ -150,13 +150,18 @@ describe.each([
 });
 
 describe('withTyfigo', () => {
-	it('turns off the Next.js type check and runs tsc --runExternalCode after the production compile', async () => {
+	it('leaves the Next.js type check alone by default', () => {
 		const config = withTyfigo({ typescript: { tsconfigPath: 'tsconfig.app.json' } });
+		expect(config.typescript).toEqual({ tsconfigPath: 'tsconfig.app.json' });
+		expect(config.compiler).toBeUndefined();
+	});
+
+	it('with typeCheck, turns off the Next.js type check and runs tsc --runExternalCode after the production compile', async () => {
+		const config = withTyfigo({ typescript: { tsconfigPath: 'tsconfig.app.json' } }, { typeCheck: true });
 		expect(config.typescript).toEqual({ tsconfigPath: 'tsconfig.app.json', ignoreBuildErrors: true });
 		expect(config.experimental?.useTypeScriptCli).toBe(true);
 		expect(config.compiler?.runAfterProductionCompile).toBeTypeOf('function');
 		expect(withTyfigo({}, { typeCheck: false }).typescript).toBeUndefined();
-		expect(withTyfigo({ typescript: { ignoreBuildErrors: true } }).compiler).toBeUndefined();
 	});
 
 	it('keeps the user webpack config and Turbopack rules', () => {

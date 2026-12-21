@@ -15,8 +15,8 @@ import type { NextConfig } from 'next';
 export interface WithTyfigoOptions extends Omit<TyfigoPluginOptions, 'target'> {
 	/**
 	 * `next build` type-checks without `--runExternalCode`, so TypeScript cannot type config imports. When this is on, Next's
-	 * own check is turned off and `tsc --noEmit --runExternalCode` runs after the production compile instead. Defaults to on
-	 * unless `typescript.ignoreBuildErrors` is set.
+	 * own check is turned off and `tsc --noEmit --runExternalCode` runs after the production compile instead. Off by default, so
+	 * CI can run `tsc --noEmit --runExternalCode` as its own step.
 	 */
 	readonly typeCheck?: boolean | undefined;
 }
@@ -48,7 +48,7 @@ export const typeCheck = async (projectDir: string, tsconfigPath = 'tsconfig.jso
  * Edge code, and a type check that can read config imports.
  */
 export const withTyfigo = (nextConfig: NextConfig = {}, options: WithTyfigoOptions = {}): NextConfig => {
-	const { typeCheck: check = !nextConfig.typescript?.ignoreBuildErrors, ...loader } = options;
+	const { typeCheck: check = false, ...loader } = options;
 	const rule = (target: 'server' | 'browser') => ({
 		test: configPathPattern,
 		type: 'javascript/auto',
