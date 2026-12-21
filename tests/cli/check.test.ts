@@ -163,6 +163,31 @@ export default defineConfig({
 		expect(result.status).toBe(0);
 	});
 
+	it('checks every environment file of a contract without environments', async () => {
+		const root = await makeProject({
+			'package.json': '{ "type": "module" }',
+			'config/app.ts': `import { defineConfig } from '${imports.tyfigo}';\nexport default defineConfig({ file: new URL('./app.config.yaml', import.meta.url) });\n`,
+			'config/app.config.yaml': 'port: 3000\n',
+			'config/app.production.config.yaml': 'port: oops\n',
+			'config/app.staging.config.yaml': 'port: 4000\n',
+			'config/app.local.config.yaml': 'port: local\n',
+		});
+		const result = tyfigo(['check', 'config/app.ts'], root);
+		expect(result.stdout).toBe(
+			[
+				'ok   config/app.ts (no environment)',
+				"config/app.production.config.yaml:1:7 [type-mismatch] Expected number at 'port' as in app.config.yaml, got string",
+				'fail config/app.ts (production): 1 problem',
+				'ok   config/app.ts (staging)',
+				'',
+			].join('\n'),
+		);
+		expect(result.status).toBe(1);
+
+		const resolved = tyfigo(['check', 'config/app.ts', '--process-env'], root, { APP_ENV: 'staging' });
+		expect(resolved.stdout).toBe('ok   config/app.ts (staging)\n');
+	});
+
 	it("rejects 'local' as an environment", async () => {
 		const root = await makeProject({
 			...fixture,

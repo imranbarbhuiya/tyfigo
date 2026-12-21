@@ -28,7 +28,8 @@ Each command takes contract paths. Without them, it reads the contracts listed i
 }
 ```
 
-Paths are relative to the tsconfig. With no paths and no contracts in `tsconfig.json`, the command exits with code 2.
+Only the `tyfigo` entries count, and an entry inherited through `extends` counts too. Paths are relative to the tsconfig that
+declares the entry. With no paths and no contracts in `tsconfig.json`, the command exits with code 2.
 
 Contracts are loaded with a dynamic `import()`. Node 24 strips TypeScript types natively, and Bun runs TypeScript too.
 
@@ -39,7 +40,14 @@ tyfigo check [contract...] [--env <name>]... [--dotenv <path>]... [--process-env
 ```
 
 `check` loads each contract and checks every environment in its `environments`, or only the ones given with `--env`
-(repeatable). A contract without `environments` is checked once, with no environment. Local layers are never read.
+(repeatable). For a contract without `environments`:
+
+- structural mode checks it with no environment, then once for each environment file next to the base file
+  (`app.staging.config.yaml` is checked as `staging`);
+- resolved mode checks it once, in the environment that `APP_ENV`, then `NODE_ENV`, from the given sources selects, as the app
+  would.
+
+Local layers are never read.
 
 ### Structural mode
 

@@ -6,6 +6,7 @@ import { UsageError } from './contracts.ts';
 import { evaluate, runAsync } from '../contract/evaluate.ts';
 import { processEnv } from '../core/env.ts';
 import { readText } from '../core/files.ts';
+import { discoverEnvironments } from '../core/layers.ts';
 import { isPlainObject } from '../core/placeholders.ts';
 import { formatPath } from '../core/positions.ts';
 import { toStandardSchema } from '../effect/standard.ts';
@@ -125,8 +126,12 @@ export const checkContracts = async (
 		: { ...readEnvFiles(options.envFiles, options.cwd), ...(options.processEnv ? processEnv() : {}) };
 	const results: CheckResult[] = [];
 	for (const contract of contracts) {
+		// Without declared environments, structural mode checks each environment file it finds. Resolved mode picks the
+		// environment from APP_ENV or NODE_ENV in the given sources, as the app would.
 		const environments =
-			options.environments.length > 0 ? options.environments : (contract.environments ?? [undefined]);
+			options.environments.length > 0
+				? options.environments
+				: (contract.environments ?? [undefined, ...(structural ? discoverEnvironments(contract.file) : [])]);
 		for (const environment of environments) {
 			const settings = { environment, env, envFiles: false, local: false, structural };
 			try {
