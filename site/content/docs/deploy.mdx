@@ -27,8 +27,8 @@ config/app.production.config.yaml       packaged, APP_ENV=production
 - The directory is read when the config loads: on `load()`, when a direct import is first evaluated, and when a bundled
   server starts. Browser builds never read it.
 - If the directory doesn't exist, that is a `config-dir-not-found` problem, so a typo in a volume path fails at start-up.
-- If the packaged base is missing but the mounted one exists, the mounted file is the base. An image can ship no config at
-  all.
+- If the packaged base is missing but the mounted one exists, the mounted file is the base, and the packaged environment and
+  local files still apply over it, before the mounted environment file. An image can ship no config at all.
 - Mounted files follow the same merge rules as packaged ones: without a schema they can only override existing keys.
 - `getConfigSource(config).layers` lists the mounted files that were applied, and `tyfigo explain` shows which file won.
 

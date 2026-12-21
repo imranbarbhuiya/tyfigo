@@ -213,7 +213,11 @@ const prepare = (
 	}
 	const local = allowLocal(env, environment, options.local);
 	const packaged = sources ?? discoverLayers(file, environment, local);
-	const inputs: InputLayer[] = packaged[0]?.kind === 'base' ? [...packaged, ...mounted] : mounted;
+	// Without a packaged base, the mounted one is the base, and the packaged layers still apply over it.
+	const mountedBase = packaged[0]?.kind === 'base' ? undefined : mounted.find((layer) => layer.kind === 'mounted');
+	const inputs: InputLayer[] = mountedBase
+		? [mountedBase, ...packaged, ...mounted.filter((layer) => layer !== mountedBase)]
+		: [...packaged, ...mounted];
 	if (inputs[0]?.kind !== 'base' && inputs[0]?.kind !== 'mounted') {
 		problems.push(fileProblem(file, 'file-not-found', missingBase(file, dir)));
 		return empty;

@@ -319,6 +319,33 @@ describe('raw layers', () => {
 		expect(formatProblems(missing.problems)).not.toContain('secret-sentinel');
 	});
 
+	it('applies packaged environment and local layers over a mounted-only base', async () => {
+		const root = await makeProject({
+			'app.production.config.yaml': 'name: packaged-production\nsize: packaged',
+			'app.local.config.yaml': 'local: true',
+			'mount/app.config.yaml': 'name: mounted\nsize: mounted\nlocal: false\ntier: mounted',
+			'mount/app.production.config.yaml': 'size: mounted-production',
+		});
+		const file = join(root, 'app.config.yaml');
+		const result = resolveConfig(file, {
+			env: { APP_ENV: 'production', TYFIGO_CONFIG_DIR: join(root, 'mount') },
+			local: true,
+		});
+		expect(result.problems).toEqual([]);
+		expect(result.value).toEqual({
+			name: 'packaged-production',
+			size: 'mounted-production',
+			local: true,
+			tier: 'mounted',
+		});
+		expect(result.layers.map((layer) => layer.kind)).toEqual([
+			'mounted',
+			'environment',
+			'local',
+			'mounted-environment',
+		]);
+	});
+
 	it('rejects oversized config and dotenv files before parsing', async () => {
 		const huge = 'secret-sentinel'.repeat(80_000);
 		const root = await makeProject({ 'app.config.yaml': huge, '.env': huge });
