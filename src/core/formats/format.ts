@@ -48,16 +48,19 @@ export const isStackOverflowMessage = (message: string): boolean =>
 const isStackOverflow = (error: unknown) => error instanceof RangeError && isStackOverflowMessage(error.message);
 
 /**
- * A parser library's message without the text it quotes from the file, such as `Unexpected identifier 'hunter2'` or
- * `Named entity isn't defined: &hunter2;`. A file can hold a secret, and problems end up in CI logs and JSON output. The
- * problem's position still points at the text. Quoted single characters, such as `Expected token ':'`, are kept.
+ * The plain words a parser library's message starts with, which never come from the file: a file can hold a secret, and
+ * problems end up in CI logs and JSON output. File text follows those words, quoted or not, as in
+ * `Unexpected identifier 'hunter2'`, `Not a YAML token: hunter2` and `Missing end tag for element hunter2`. A message that
+ * starts with file text, such as `The !hunter2! tag has no suffix`, becomes `fallback`. The problem's position still points
+ * at the text.
  */
-export const parserMessage = (message: string): string =>
-	(message.split('\n')[0] ?? '')
-		.replaceAll(/\s*(?:'[^']{2,}'|"[^"]{2,}"|`[^`]{2,}`)/gu, '')
-		.replaceAll(/:?\s*&[^\s;]*;?/gu, '')
-		.replace(/ for element(?: \S+)?$/u, ' for an element')
-		.replace(/[\s.:]+$/u, '');
+export const parserMessage = (message: string, fallback: string): string => {
+	const words = (/^[A-Za-z]+(?:'[a-z]+)?(?:[ ,]+[A-Za-z]+(?:'[a-z]+)?)*/u.exec(message)?.[0] ?? '').replace(
+		/ for element\b.*$/u,
+		' for an element',
+	);
+	return words.includes(' ') ? words : fallback;
+};
 
 export const defineFormat = (format: Format): Format => ({
 	...format,

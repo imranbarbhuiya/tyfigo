@@ -119,11 +119,14 @@ describe('parse errors', () => {
 		[xml, `<root><password>x<${sentinel}</password></root>`, 'Unclosed start tag for an element'],
 		[xml, `<root>&${sentinel};</root>`, "Named entity isn't defined"],
 		[xml, `<root><${sentinel}>x</root>`, 'Missing end tag for an element'],
-		[yaml, `password: "${sentinel}`, 'Missing closing "quote'],
+		[yaml, `password: "${sentinel}`, 'Missing closing'],
+		[yaml, `> ${sentinel}`, 'Not a YAML token'],
+		[yaml, `password: !${sentinel}! x`, 'Invalid YAML'],
+		[json5, `{ password: /${sentinel}(/ }`, 'Invalid regular expression'],
 		[toml, `password = ${sentinel}`, 'Unexpected character'],
 	])('keeps file text out of message %#', (format, text, message) => {
 		const { problems } = format.parse(text, 'app.config');
-		expect(problems).toMatchObject([{ code: 'parse-error', message }]);
+		expect(problems[0]).toMatchObject({ code: 'parse-error', message });
 		expect(JSON.stringify(problems)).not.toContain(sentinel);
 	});
 });

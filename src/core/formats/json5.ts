@@ -61,7 +61,7 @@ const parse = (text: string, file = ''): ParseResult => {
 	} catch (error) {
 		const { index = 0, message } = error as Error & { index?: number };
 		if (isStackOverflowMessage(message)) context.reportTooDeep([index, index + 1]);
-		else context.problem([index, index + 1], 'parse-error', parserMessage(message));
+		else context.problem([index, index + 1], 'parse-error', parserMessage(message, 'Invalid JSON5'));
 		return context.result(undefined);
 	}
 
