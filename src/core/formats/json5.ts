@@ -1,6 +1,6 @@
 import { getStaticJSONValue, parseJSON, tokenize } from 'jsonc-eslint-parser';
 
-import { defineFormat, isStackOverflowMessage, ParseContext } from './format.ts';
+import { defineFormat, isStackOverflowMessage, ParseContext, parserMessage } from './format.ts';
 
 import type { Path } from '../positions.ts';
 import type { Format, ParseResult } from './format.ts';
@@ -61,7 +61,7 @@ const parse = (text: string, file = ''): ParseResult => {
 	} catch (error) {
 		const { index = 0, message } = error as Error & { index?: number };
 		if (isStackOverflowMessage(message)) context.reportTooDeep([index, index + 1]);
-		else context.problem([index, index + 1], 'parse-error', message);
+		else context.problem([index, index + 1], 'parse-error', parserMessage(message));
 		return context.result(undefined);
 	}
 

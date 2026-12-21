@@ -1,6 +1,6 @@
 import { parseXml, XmlElement, XmlError, XmlText } from '@rgrove/parse-xml';
 
-import { inferScalar, defineFormat, ParseContext } from './format.ts';
+import { inferScalar, defineFormat, ParseContext, parserMessage } from './format.ts';
 
 import type { Path } from '../positions.ts';
 import type { Format, ParseResult } from './format.ts';
@@ -111,7 +111,7 @@ const parse = (text: string, file = ''): ParseResult => {
 		root = document.root!;
 	} catch (error) {
 		if (!(error instanceof XmlError)) throw error;
-		const message = error.message.split('\n')[0]!.replace(/ \(line \d+, column \d+\)$/u, '');
+		const message = parserMessage(error.message.split('\n')[0]!.replace(/ \(line \d+, column \d+\)$/u, ''));
 		context.problem([error.pos, error.pos + 1], 'parse-error', message);
 		return context.result(undefined);
 	}

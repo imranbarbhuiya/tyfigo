@@ -1,6 +1,6 @@
 import { parseTOML } from 'toml-eslint-parser';
 
-import { defineFormat, isStackOverflowMessage, ParseContext } from './format.ts';
+import { defineFormat, isStackOverflowMessage, ParseContext, parserMessage } from './format.ts';
 
 import { pathKey } from '../positions.ts';
 
@@ -108,7 +108,7 @@ const parse = (text: string, file = ''): ParseResult => {
 		context.problem(
 			[index, index + 1],
 			message.startsWith('Defining a key multiple times') ? 'duplicate-key' : 'parse-error',
-			message,
+			parserMessage(message),
 		);
 		return context.result(undefined);
 	}

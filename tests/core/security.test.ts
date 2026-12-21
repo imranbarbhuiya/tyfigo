@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatExtensions, ini, properties, toml, xml, yaml } from '../../src/core/formats/index.ts';
+import { formatExtensions, ini, json5, properties, toml, xml, yaml } from '../../src/core/formats/index.ts';
 
 const sentinel = 'tyfigoSentinelSecret';
 const unsafe = ['__proto__', 'constructor', 'prototype'];
@@ -111,4 +111,19 @@ it('reports deeply nested TOML arrays and tables', () => {
 	]) {
 		expect(toml.parse(text).problems).toMatchObject([{ code: 'too-deep' }]);
 	}
+});
+
+describe('parse errors', () => {
+	it.each([
+		[json5, `{ password: ${sentinel} }`, 'Unexpected identifier'],
+		[xml, `<root><password>x<${sentinel}</password></root>`, 'Unclosed start tag for an element'],
+		[xml, `<root>&${sentinel};</root>`, "Named entity isn't defined"],
+		[xml, `<root><${sentinel}>x</root>`, 'Missing end tag for an element'],
+		[yaml, `password: "${sentinel}`, 'Missing closing "quote'],
+		[toml, `password = ${sentinel}`, 'Unexpected character'],
+	])('keeps file text out of message %#', (format, text, message) => {
+		const { problems } = format.parse(text, 'app.config');
+		expect(problems).toMatchObject([{ code: 'parse-error', message }]);
+		expect(JSON.stringify(problems)).not.toContain(sentinel);
+	});
 });

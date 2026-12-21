@@ -44,6 +44,7 @@ Every parser applies the same limits:
 - A file larger than 1 MiB is a `file-too-large` problem. The same limit applies to `.env` files.
 - A value nested deeper than 64 levels (keys, array items, dotted key parts, INI sections and XML elements all count) is a
   `too-deep` problem, and the file has no value.
+- A syntax error's message never quotes text from the file, which may be a secret. Its line and column point at the text.
 
 ## YAML
 

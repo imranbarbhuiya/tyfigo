@@ -1,6 +1,6 @@
 import { isAlias, isMap, isNode, isScalar, isSeq, parseDocument } from 'yaml';
 
-import { defineFormat, isStackOverflowMessage, ParseContext } from './format.ts';
+import { defineFormat, isStackOverflowMessage, ParseContext, parserMessage } from './format.ts';
 
 import type { Path } from '../positions.ts';
 import type { Format, ParseResult } from './format.ts';
@@ -24,7 +24,11 @@ const parse = (text: string, file = ''): ParseResult => {
 			context.reportTooDeep(error.pos);
 			continue;
 		}
-		context.problem(error.pos, error.code === 'DUPLICATE_KEY' ? 'duplicate-key' : 'parse-error', error.message);
+		context.problem(
+			error.pos,
+			error.code === 'DUPLICATE_KEY' ? 'duplicate-key' : 'parse-error',
+			parserMessage(error.message),
+		);
 	}
 	if (document.contents === null) {
 		context.add([], [0, 0], [0, 0]);
