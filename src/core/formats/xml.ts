@@ -111,7 +111,7 @@ const parse = (text: string, file = ''): ParseResult => {
 		root = document.root!;
 	} catch (error) {
 		if (!(error instanceof XmlError)) throw error;
-		const message = parserMessage(error.message, 'Invalid XML');
+		const message = parserMessage(error.message, 'Invalid XML', text, error.pos);
 		context.problem([error.pos, error.pos + 1], 'parse-error', message);
 		return context.result(undefined);
 	}

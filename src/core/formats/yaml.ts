@@ -27,7 +27,7 @@ const parse = (text: string, file = ''): ParseResult => {
 		context.problem(
 			error.pos,
 			error.code === 'DUPLICATE_KEY' ? 'duplicate-key' : 'parse-error',
-			parserMessage(error.message, 'Invalid YAML'),
+			parserMessage(error.message, 'Invalid YAML', text, error.pos[0]),
 		);
 	}
 	if (document.contents === null) {

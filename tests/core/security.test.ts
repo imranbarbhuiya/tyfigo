@@ -122,6 +122,8 @@ describe('parse errors', () => {
 		[yaml, `password: "${sentinel}`, 'Missing closing'],
 		[yaml, `> ${sentinel}`, 'Not a YAML token'],
 		[yaml, `password: !${sentinel}! x`, 'Invalid YAML'],
+		[yaml, `%YAML ${sentinel}\n---\na: 1`, 'Invalid YAML'],
+		[toml, `a = 1${sentinel}`, 'Must be a newline'],
 		[json5, `{ password: /${sentinel}(/ }`, 'Invalid regular expression'],
 		[toml, `password = ${sentinel}`, 'Unexpected character'],
 	])('keeps file text out of message %#', (format, text, message) => {

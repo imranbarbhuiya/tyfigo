@@ -108,7 +108,7 @@ const parse = (text: string, file = ''): ParseResult => {
 		context.problem(
 			[index, index + 1],
 			message.startsWith('Defining a key multiple times') ? 'duplicate-key' : 'parse-error',
-			parserMessage(message, 'Invalid TOML'),
+			parserMessage(message, 'Invalid TOML', text, index),
 		);
 		return context.result(undefined);
 	}

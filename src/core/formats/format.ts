@@ -48,18 +48,25 @@ export const isStackOverflowMessage = (message: string): boolean =>
 const isStackOverflow = (error: unknown) => error instanceof RangeError && isStackOverflowMessage(error.message);
 
 /**
- * The plain words a parser library's message starts with, which never come from the file: a file can hold a secret, and
- * problems end up in CI logs and JSON output. File text follows those words, quoted or not, as in
- * `Unexpected identifier 'hunter2'`, `Not a YAML token: hunter2` and `Missing end tag for element hunter2`. A message that
- * starts with file text, such as `The !hunter2! tag has no suffix`, becomes `fallback`. The problem's position still points
- * at the text.
+ * The plain words a parser library's message starts with, up to the first word of 4 or more characters that is also on the
+ * line of the error: a file can hold a secret, and problems end up in CI logs and JSON output. File text follows those words,
+ * quoted or not, as in `Unexpected identifier 'hunter2'`, `Not a YAML token: hunter2`, `Unsupported YAML version hunter2`
+ * and `Missing end tag for element hunter2`. A message with fewer than two words left becomes `fallback`. The problem's
+ * position still points at the text.
  */
-export const parserMessage = (message: string, fallback: string): string => {
-	const words = (/^[A-Za-z]+(?:'[a-z]+)?(?:[ ,]+[A-Za-z]+(?:'[a-z]+)?)*/u.exec(message)?.[0] ?? '').replace(
-		/ for element\b.*$/u,
-		' for an element',
-	);
-	return words.includes(' ') ? words : fallback;
+export const parserMessage = (message: string, fallback: string, text: string, index: number): string => {
+	const lineStart = text.lastIndexOf('\n', index - 1) + 1;
+	const lineEnd = text.indexOf('\n', index);
+	const line = new Set(text.slice(lineStart, lineEnd === -1 ? undefined : lineEnd).split(/[^\w']+/u));
+	const leading = /^[A-Za-z]+(?:'[a-z]+)?(?:[ ,]+[A-Za-z]+(?:'[a-z]+)?)*/u.exec(message)?.[0] ?? '';
+	const words: string[] = [];
+	for (const word of leading.replace(/ for element\b.*$/u, ' for an element').split(' ')) {
+		// Like redaction, words under 4 characters can't be secrets, and keep `a` in `Must be a newline`.
+		const bare = word.replace(/,$/u, '');
+		if (bare.length >= 4 && line.has(bare)) break;
+		words.push(word);
+	}
+	return words.length > 1 ? words.join(' ').replace(/,$/u, '') : fallback;
 };
 
 export const defineFormat = (format: Format): Format => ({
