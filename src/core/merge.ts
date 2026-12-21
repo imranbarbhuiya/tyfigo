@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
 
-import { isPlainObject, kindOf } from './placeholders.ts';
+import { isPlainObject, isWholePlaceholder, kindOf } from './placeholders.ts';
 import { formatPath, pathKey } from './positions.ts';
 import { problemAt } from './problems.ts';
 
@@ -35,11 +35,12 @@ export const locate = (file: string, positions: PositionMap): Map<string, Locate
 
 /**
  * Applies `layer` over `base`. Objects merge, arrays and primitives replace. A key that `base` lacks, or a value of a different
- * type (`null`, boolean, number, string, array or object), is a problem and that part of the layer is skipped.
+ * type (`null`, boolean, number, string, array or object), is a problem and that part of the layer is skipped unless strict is false.
  */
 export const mergeLayer = (
 	base: { readonly value: unknown; readonly positions: ReadonlyMap<string, LocatedSpan> },
 	layer: MergeLayer,
+	options: { readonly strict?: boolean | undefined; readonly sampleAt?: (path: Path) => unknown } = {},
 ): MergeResult => {
 	const positions = new Map(base.positions);
 	const problems: Problem[] = [];
@@ -70,21 +71,32 @@ export const mergeLayer = (
 			for (const [key, value] of Object.entries(next)) {
 				const childPath = [...path, key];
 				if (Object.hasOwn(current, key)) result[key] = merge(current[key], value, childPath);
-				else {
+				else if (options.strict === false) {
+					replace(childPath);
+					result[key] = value;
+				} else {
 					report(
 						childPath,
 						true,
 						'unknown-key',
-						`'${formatPath(childPath)}' is not in ${origin(path)}; environment and local files can only override existing keys`,
+						`'${formatPath(childPath)}' is not in ${origin(path)}; layers can only override existing keys`,
 					);
 				}
 			}
 			return result;
 		}
 
-		const expected = kindOf(current);
-		const actual = kindOf(next);
-		if (expected !== actual) {
+		const kind = (value: unknown) => {
+			if (isWholePlaceholder(value) && options.sampleAt) {
+				const sample = options.sampleAt(path);
+				// Placeholders produce scalars, never a replacement object or array.
+				if (!isPlainObject(sample) && !Array.isArray(sample) && sample !== undefined) return kindOf(sample);
+			}
+			return kindOf(value);
+		};
+		const expected = kind(current);
+		const actual = kind(next);
+		if (options.strict !== false && expected !== actual) {
 			report(
 				path,
 				false,

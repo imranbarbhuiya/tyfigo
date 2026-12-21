@@ -1,6 +1,5 @@
 import { join } from 'node:path';
 
-import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 
 import { yaml } from '../../src/core/formats/index.ts';
@@ -8,7 +7,6 @@ import { locate, mergeLayer } from '../../src/core/merge.ts';
 import { pathKey, SourceIndex } from '../../src/core/positions.ts';
 import { formatProblems } from '../../src/core/problems.ts';
 import { resolveConfig } from '../../src/core/resolve.ts';
-import { resolveConfigSync } from '../../src/core/sync.ts';
 import { makeProject } from '../helpers.ts';
 
 const merge = (baseText: string, layerText: string) => {
@@ -46,8 +44,7 @@ describe('mergeLayer', () => {
 				line: 2,
 				column: 3,
 				length: 4,
-				message:
-					"'db.hots' is not in app.config.yaml; environment and local files can only override existing keys",
+				message: "'db.hots' is not in app.config.yaml; layers can only override existing keys",
 			}),
 		]);
 	});
@@ -76,9 +73,10 @@ describe('resolveConfig', () => {
 			'app.local.config.yaml': 'name: local\n',
 			'app.production.local.config.yaml': 'db:\n  host: ${DB_HOST}-local\n',
 		});
-		const result = await Effect.runPromise(
-			resolveConfig(join(root, 'app.config.yaml'), { env: { NODE_ENV: 'production', DB_HOST: 'real' } }),
-		);
+		const result = resolveConfig(join(root, 'app.config.yaml'), {
+			local: true,
+			env: { NODE_ENV: 'production', DB_HOST: 'real' },
+		});
 		expect(result.problems).toEqual([]);
 		expect(result.environment).toBe('production');
 		expect(result.value).toEqual({ port: 2_000, db: { host: 'real-local', pool: 20 }, name: 'local' });
@@ -98,7 +96,10 @@ describe('resolveConfig', () => {
 			'api/.config/app.production.yaml': 'db:\n  pool: 20\n',
 			'.config/app.local.yaml': 'name: local\n',
 		});
-		const result = resolveConfigSync(join(root, 'api/.config/app.yaml'), { env: { NODE_ENV: 'production' } });
+		const result = resolveConfig(join(root, 'api/.config/app.yaml'), {
+			local: true,
+			env: { NODE_ENV: 'production' },
+		});
 		expect(result.problems).toEqual([]);
 		expect(result.value).toEqual({ port: 2_000, db: { host: 'root-host', pool: 20 }, name: 'local' });
 		expect(result.layers.map((layer) => layer.file)).toEqual([
@@ -115,7 +116,7 @@ describe('resolveConfig', () => {
 			'app.config.toml': 'level = "info"\n',
 			'app.test.config.toml': 'level = "debug"\n',
 		});
-		const result = resolveConfigSync(join(root, 'app.config.toml'), {
+		const result = resolveConfig(join(root, 'app.config.toml'), {
 			env: { NODE_ENV: 'production' },
 			environment: 'test',
 		});
@@ -129,13 +130,13 @@ describe('resolveConfig', () => {
 			'app.production.config.jsonc': '{ "port": "x", "extra": true }',
 		});
 		const file = join(root, 'app.config.jsonc');
-		const result = resolveConfigSync(file, { env: {}, environment: 'production' });
+		const result = resolveConfig(file, { env: {}, environment: 'production' });
 		expect(result.value).toEqual({ port: 1, url: '${URL:?URL must be set}' });
 		expect(formatProblems(result.problems)).toBe(
 			[
-				`${file}:1:22 - URL must be set (missing-variable)`,
 				`${join(root, 'app.production.config.jsonc')}:1:11 - Expected number at 'port' as in app.config.jsonc, got string (type-mismatch)`,
-				`${join(root, 'app.production.config.jsonc')}:1:16 - 'extra' is not in app.config.jsonc; environment and local files can only override existing keys (unknown-key)`,
+				`${join(root, 'app.production.config.jsonc')}:1:16 - 'extra' is not in app.config.jsonc; layers can only override existing keys (unknown-key)`,
+				`${file}:1:22 - URL must be set (missing-variable)`,
 			].join('\n'),
 		);
 	});
@@ -154,7 +155,7 @@ describe('resolveConfig', () => {
 			});
 			const file = join(root, `app.config.${extension}`);
 			const resolveWith = (env: Record<string, string>) =>
-				resolveConfigSync(file, { env, environment: 'production' });
+				resolveConfig(file, { env, environment: 'production' });
 
 			const result = resolveWith({ PORT: '8080', TIMEOUT: '60' });
 			expect(result.problems).toEqual([]);
@@ -162,8 +163,8 @@ describe('resolveConfig', () => {
 
 			expect(formatProblems(resolveWith({ PORT: 'abc', TIMEOUT: 'abc' }).problems)).toBe(
 				[
-					`${file}:1:${column - 3} - Expected number at 'port', but environment variable 'PORT' is "abc" (placeholder-type)`,
-					`${join(root, `app.production.config.${extension}`)}:1:${column} - Expected number at 'timeout', but environment variable 'TIMEOUT' is "abc" (placeholder-type)`,
+					`${file}:1:${column - 3} - Expected number at 'port' from environment variable 'PORT' (placeholder-type)`,
+					`${join(root, `app.production.config.${extension}`)}:1:${column} - Expected number at 'timeout' from environment variable 'TIMEOUT' (placeholder-type)`,
 				].join('\n'),
 			);
 			expect(resolveWith({ PORT: '1' }).problems.map((problem) => problem.code)).toEqual(['missing-variable']);
@@ -172,13 +173,13 @@ describe('resolveConfig', () => {
 
 	it('reports a missing base file', async () => {
 		const root = await makeProject({ 'package.json': '{}' });
-		const result = resolveConfigSync(join(root, 'app.config.json5'), { env: {} });
+		const result = resolveConfig(join(root, 'app.config.json5'), { env: {} });
 		expect(result.value).toBeUndefined();
 		expect(result.problems).toEqual([expect.objectContaining({ code: 'file-not-found', line: 1, column: 1 })]);
 	});
 
 	it('reports a file it does not claim', () => {
-		expect(resolveConfigSync('/tmp/app.json', { env: {} }).problems).toEqual([
+		expect(resolveConfig('/tmp/app.json', { env: {} }).problems).toEqual([
 			expect.objectContaining({ code: 'unsupported-file' }),
 		]);
 	});
@@ -189,9 +190,140 @@ describe('resolveConfig', () => {
 			'app.config.toml': 'a = \n',
 			'app.local.config.toml': 'a = 1\n',
 		});
-		const result = resolveConfigSync(join(root, 'app.config.toml'), { env: {} });
+		const result = resolveConfig(join(root, 'app.config.toml'), { env: {} });
 		expect(result.value).toBeUndefined();
 		expect(result.problems).toEqual([expect.objectContaining({ code: 'parse-error' })]);
 		expect(result.layers).toHaveLength(2);
+	});
+});
+
+describe('raw layers', () => {
+	it('only resolves surviving values and reports syntax in shadowed ones', async () => {
+		const root = await makeProject({
+			'app.config.yaml': 'name: ${MISSING}\nport: ${OLD:-80}\nlist: ["${ABSENT}"]\nbad: ${9BAD}\n',
+			'app.prod.config.yaml': 'name: fixed\nport: ${NEW}\nlist: []\nbad: valid\n',
+		});
+		const file = join(root, 'app.config.yaml');
+		const result = resolveConfig(file, {
+			env: { APP_ENV: 'prod', NODE_ENV: 'test', OLD: 'sentinel-secret', NEW: '9000' },
+		});
+		expect(result.value).toStrictEqual({ name: 'fixed', port: 9_000, list: [], bad: 'valid' });
+		expect(result.problems).toMatchObject([{ file, code: 'invalid-placeholder', line: 4, column: 6 }]);
+		expect(result.layers[1]?.value).toMatchObject({ port: '${NEW}' });
+		expect(formatProblems(result.problems)).not.toContain('sentinel-secret');
+	});
+
+	it('samples the first layer to set a path, including in arrays and lenient additions', async () => {
+		const root = await makeProject({
+			'app.config.yaml': 'n: ${N:-0}\nlist: [true]\n',
+			'app.dev.config.yaml': 'n: hello\nnewKey: ${OLD:-false}\n',
+			'app.local.config.yaml': 'n: ${PORT}\nnewKey: ${ENABLED}\nlist: ["${ENABLED}"]\n',
+		});
+		const file = join(root, 'app.config.yaml');
+		const options = { env: { APP_ENV: 'dev', PORT: '81', ENABLED: 'true' }, local: true };
+		const strict = resolveConfig(file, options);
+		expect(strict.problems.map((p) => p.code)).toEqual(['type-mismatch', 'unknown-key', 'unknown-key']);
+		const result = resolveConfig(file, { ...options, strict: false });
+		expect(result.problems).toEqual([]);
+		expect(result.value).toStrictEqual({ n: 81, newKey: true, list: [true] });
+		expect(result.positions.get(pathKey(['newKey']))?.file).toBe(join(root, 'app.local.config.yaml'));
+	});
+
+	it('checks placeholder kinds before literal replacements and permits kind changes in lenient mode', async () => {
+		const root = await makeProject({
+			'app.config.yaml': 'port: ${PORT:-80}\n',
+			'app.local.config.yaml': 'port: off\nnew: {key: true}',
+		});
+		const file = join(root, 'app.config.yaml');
+		expect(resolveConfig(file, { env: {} }).problems.map((p) => p.code)).toEqual(['type-mismatch', 'unknown-key']);
+		const result = resolveConfig(file, { env: {}, strict: false });
+		expect(result.problems).toEqual([]);
+		expect(result.value).toEqual({ port: 'off', new: { key: true } });
+	});
+
+	it('uses explicit environment before APP_ENV and NODE_ENV and validates each selected name', async () => {
+		const root = await makeProject({ 'app.config.yaml': 'name: base', 'app.qa-1_2.config.yaml': 'name: qa' });
+		const file = join(root, 'app.config.yaml');
+		expect(
+			resolveConfig(file, { env: { APP_ENV: '../x', NODE_ENV: 'prod' }, environment: 'qa-1_2' }).value,
+		).toEqual({ name: 'qa' });
+		for (const bad of ['../../secret-sentinel', 'a/b', 'a\\b', 'x.y', 'x\n', '-qa', '_qa']) {
+			for (const options of [
+				{ environment: bad, env: {} },
+				{ env: { APP_ENV: bad } },
+				{ env: { NODE_ENV: bad } },
+			]) {
+				const result = resolveConfig(file, options);
+				expect(result.problems).toMatchObject([{ code: 'invalid-environment' }]);
+				expect(result.layers).toEqual([]);
+				expect(result.envFiles).toEqual([]);
+				expect(formatProblems(result.problems)).not.toContain('secret-sentinel');
+			}
+		}
+	});
+
+	it.each([
+		[undefined, undefined, undefined, 'local'],
+		['development', '', undefined, 'development-local'],
+		['development', 'false', undefined, 'development'],
+		[undefined, '1', undefined, 'base'],
+		['production', undefined, undefined, 'base'],
+		['local', undefined, undefined, 'base'],
+		['production', '1', true, 'local'],
+		['development', undefined, false, 'development'],
+	] as const)('applies local policy for env %s, CI %s and local %s', async (environment, CI, local, name) => {
+		const root = await makeProject({
+			'app.config.yaml': 'name: base',
+			'app.development.config.yaml': 'name: development',
+			'app.local.config.yaml': 'name: local',
+			'app.development.local.config.yaml': 'name: development-local',
+		});
+		const result = resolveConfig(join(root, 'app.config.yaml'), { env: { CI }, environment, local });
+		expect(result.value).toEqual({ name });
+	});
+
+	it('applies mounted base and environment after locals and programmatic overrides last', async () => {
+		const root = await makeProject({
+			'.config/app.yaml': 'a: base\nb: base\nc: base\nport: 80',
+			'.config/app.local.yaml': 'a: local\nb: local',
+			'mount/app.yaml': 'a: mounted\nb: mounted\nport: ${MISSING}',
+			'mount/app.dev.yaml': 'b: dev\nc: dev',
+			'mount/app.local.yaml': 'a: bad',
+		});
+		const result = resolveConfig(join(root, '.config/app.yaml'), {
+			environment: 'dev',
+			local: true,
+			env: { TYFIGO_CONFIG_DIR: 'missing', PORT: '9000' },
+			dir: join(root, 'mount'),
+			overrides: { c: 'program', port: '${PORT}' },
+		});
+		expect(result.problems).toEqual([]);
+		expect(result.value).toEqual({ a: 'mounted', b: 'dev', c: 'program', port: 9_000 });
+		expect(result.layers.map((l) => l.kind)).toEqual(['base', 'local', 'mounted', 'mounted-environment']);
+	});
+
+	it('supports a mounted-only base and reports a missing directory without printing it', async () => {
+		const root = await makeProject({
+			'mount/app.config.yaml': 'name: base',
+			'mount/app.qa.config.yaml': 'name: qa',
+		});
+		const file = join(root, 'app.config.yaml');
+		const result = resolveConfig(file, { env: { APP_ENV: 'qa', TYFIGO_CONFIG_DIR: join(root, 'mount') } });
+		expect(result.problems).toEqual([]);
+		expect(result.value).toEqual({ name: 'qa' });
+		const missing = resolveConfig(file, { env: { TYFIGO_CONFIG_DIR: join(root, 'secret-sentinel') } });
+		expect(missing.problems.map((p) => p.code)).toContain('config-dir-not-found');
+		expect(formatProblems(missing.problems)).not.toContain('secret-sentinel');
+	});
+
+	it('rejects oversized config and dotenv files before parsing', async () => {
+		const huge = 'secret-sentinel'.repeat(80_000);
+		const root = await makeProject({ 'app.config.yaml': huge, '.env': huge });
+		const result = resolveConfig(join(root, 'app.config.yaml'), { env: {} });
+		expect(result.problems).toMatchObject([
+			{ code: 'file-too-large', file: join(root, 'app.config.yaml') },
+			{ code: 'file-too-large', file: join(root, '.env') },
+		]);
+		expect(formatProblems(result.problems)).not.toContain('secret-sentinel');
 	});
 });

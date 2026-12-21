@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import { basename, dirname, extname, relative, resolve } from 'node:path';
 
 import { formatExtensions, formatOfExtension, parseConfigPath } from '../core/formats/index.ts';
-import { isPlainObject, resolvePlaceholders } from '../core/placeholders.ts';
+import { isPlainObject, scanPlaceholders } from '../core/placeholders.ts';
 import { pathKey, SourceIndex } from '../core/positions.ts';
 import { fileProblem } from '../core/problems.ts';
 
@@ -389,17 +389,13 @@ export const generateTypes = (path: string, text: string, options: GenerateOptio
 	}
 
 	const generator = new Generator(text, parsed.positions, role.format);
-	const placeholders = resolvePlaceholders({
+	const syntaxProblems = scanPlaceholders({
 		value: parsed.value,
 		positions: parsed.positions,
 		source: generator.source,
 		file,
-		format: role.format,
-		variables: {},
 	});
-	for (const problem of placeholders.problems) {
-		if (problem.code === 'invalid-placeholder') diagnostics.push(toDiagnostic(problem));
-	}
+	diagnostics.push(...syntaxProblems.map(toDiagnostic));
 
 	const base = options.base === undefined ? resolve(dirname(file), role.base) : resolve(options.base);
 	const writer =

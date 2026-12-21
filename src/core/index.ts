@@ -6,4 +6,4 @@ export * from './placeholders.ts';
 export * from './positions.ts';
 export * from './problems.ts';
 export * from './resolve.ts';
-export * from './sync.ts';
+export * from './redact.ts';

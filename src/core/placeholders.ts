@@ -6,12 +6,21 @@ import type { Format } from './formats/index.ts';
 import type { Path, PositionMap, SourceIndex } from './positions.ts';
 import type { Problem, ProblemCode } from './problems.ts';
 
-export interface PlaceholderInput {
+export interface PlaceholderSource {
 	readonly value: unknown;
 	readonly positions: PositionMap;
 	readonly source: SourceIndex;
 	readonly file: string;
+}
+
+export interface PlaceholderInput extends PlaceholderSource {
 	readonly format: Format;
+	/**
+	 * Select the winning file for a merged value. Each input layer has already been syntax checked.
+	 */
+	readonly sourceAt?: (path: Path) => PlaceholderSource | undefined;
+	readonly onSubstitute?: (value: string) => void;
+
 	readonly variables: EnvVariables;
 	/**
 	 * For an environment or local file, the base value at a path, or `undefined` when the base has no such key. A whole-value
@@ -38,6 +47,90 @@ export const isPlainObject = (value: unknown): value is Record<string, unknown> 
 export const kindOf = (value: unknown): string =>
 	value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
 
+const reportAt = (
+	input: PlaceholderSource,
+	problems: Problem[],
+	path: Path,
+	raw: string,
+	occurrence: number,
+	code: ProblemCode,
+	message: string,
+) => {
+	const span = input.positions.get(pathKey(path));
+	if (!span) {
+		problems.push(problemAt(input.source, input.file, 0, 0, code, message));
+		return;
+	}
+
+	const from = input.source.charIndex(span.valueStart);
+	const slice = input.source.text.slice(from, input.source.charIndex(span.valueStart + span.valueLength));
+	let index = -1;
+	for (let seen = 0; seen <= occurrence; seen++) {
+		index = slice.indexOf(raw, index + 1);
+		if (index === -1) break;
+	}
+
+	if (index === -1) {
+		problems.push(problemAt(input.source, input.file, span.valueStart, span.valueLength, code, message));
+	} else {
+		const start = input.source.byteOffset(from + index);
+		problems.push(
+			problemAt(
+				input.source,
+				input.file,
+				start,
+				input.source.byteOffset(from + index + raw.length) - start,
+				code,
+				message,
+			),
+		);
+	}
+};
+
+export const isWholePlaceholder = (value: unknown): value is string =>
+	typeof value === 'string' && wholeValuePattern.test(value);
+
+export const typeSample = (value: unknown, format: Format): unknown => {
+	const whole = typeof value === 'string' && wholeValuePattern.exec(value);
+	return whole && whole[2] === ':-' ? format.parseScalar(whole[3] ?? '') : value;
+};
+
+/**
+ * Check syntax in all layers, even where a later layer replaces the value.
+ */
+export const scanPlaceholders = (
+	input: PlaceholderSource,
+	onValue?: (path: Path, value: unknown) => void,
+): Problem[] => {
+	const problems: Problem[] = [];
+	const visit = (value: unknown, path: Path) => {
+		onValue?.(path, value);
+		if (typeof value === 'string' && hasPlaceholder(value)) {
+			const occurrences = new Map<string, number>();
+			for (const [raw, name] of value.matchAll(placeholderPattern)) {
+				if (name !== undefined || raw === '$${') continue;
+				const occurrence = occurrences.get(raw) ?? 0;
+				occurrences.set(raw, occurrence + 1);
+				reportAt(
+					input,
+					problems,
+					path,
+					raw,
+					occurrence,
+					'invalid-placeholder',
+					`Invalid placeholder '${raw}' at '${formatPath(path)}'`,
+				);
+			}
+		} else if (Array.isArray(value)) {
+			for (const [index, item] of value.entries()) visit(item, [...path, index]);
+		} else if (isPlainObject(value)) {
+			for (const [key, item] of Object.entries(value)) visit(item, [...path, key]);
+		}
+	};
+	visit(input.value, []);
+	return problems;
+};
+
 const scalarKinds = new Set(['null', 'boolean', 'number']);
 
 /**
@@ -51,35 +144,7 @@ export const resolvePlaceholders = (input: PlaceholderInput): PlaceholderResult 
 	const problems: Problem[] = [];
 
 	const report = (path: Path, raw: string, occurrence: number, code: ProblemCode, message: string) => {
-		const span = input.positions.get(pathKey(path));
-		if (!span) {
-			problems.push(problemAt(input.source, input.file, 0, 0, code, message));
-			return;
-		}
-
-		const from = input.source.charIndex(span.valueStart);
-		const slice = input.source.text.slice(from, input.source.charIndex(span.valueStart + span.valueLength));
-		let index = -1;
-		for (let seen = 0; seen <= occurrence; seen++) {
-			index = slice.indexOf(raw, index + 1);
-			if (index === -1) break;
-		}
-
-		if (index === -1) {
-			problems.push(problemAt(input.source, input.file, span.valueStart, span.valueLength, code, message));
-		} else {
-			const start = input.source.byteOffset(from + index);
-			problems.push(
-				problemAt(
-					input.source,
-					input.file,
-					start,
-					input.source.byteOffset(from + index + raw.length) - start,
-					code,
-					message,
-				),
-			);
-		}
+		reportAt(input.sourceAt?.(path) ?? input, problems, path, raw, occurrence, code, message);
 	};
 
 	const convert = (whole: RegExpExecArray, resolved: string, path: Path, failed: boolean): unknown => {
@@ -95,7 +160,7 @@ export const resolvePlaceholders = (input: PlaceholderInput): PlaceholderResult 
 
 		const value = input.format.parseScalar(resolved);
 		if (kindOf(value) === expected) return value;
-		const variable = input.variables[name];
+		const variable = Object.hasOwn(input.variables, name) ? input.variables[name] : undefined;
 		const origin =
 			variable === undefined || (operator === ':-' && variable === '')
 				? `the default of '${name}'`
@@ -105,7 +170,7 @@ export const resolvePlaceholders = (input: PlaceholderInput): PlaceholderResult 
 			text,
 			0,
 			'placeholder-type',
-			`Expected ${expected} at '${formatPath(path) || '(root)'}', but ${origin} is ${JSON.stringify(resolved)}`,
+			`Expected ${expected} at '${formatPath(path) || '(root)'}' from ${origin}`,
 		);
 		return sample;
 	};
@@ -120,6 +185,7 @@ export const resolvePlaceholders = (input: PlaceholderInput): PlaceholderResult 
 				const occurrence = occurrences.get(raw) ?? 0;
 				occurrences.set(raw, occurrence + 1);
 				if (name === undefined) {
+					if (input.sourceAt) return raw;
 					report(
 						path,
 						raw,
@@ -130,9 +196,9 @@ export const resolvePlaceholders = (input: PlaceholderInput): PlaceholderResult 
 					return raw;
 				}
 
-				const variable = input.variables[name];
+				const variable = Object.hasOwn(input.variables, name) ? input.variables[name] : undefined;
 				const isEmpty = variable === undefined || variable === '';
-				if (operator === ':-') return isEmpty ? (argument ?? '') : variable;
+				if (operator === ':-' && isEmpty) return argument ?? '';
 				if (operator === ':?' && isEmpty) {
 					report(
 						path,
@@ -149,6 +215,7 @@ export const resolvePlaceholders = (input: PlaceholderInput): PlaceholderResult 
 					return raw;
 				}
 
+				input.onSubstitute?.(variable);
 				return variable;
 			},
 		);

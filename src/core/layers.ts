@@ -1,65 +1,76 @@
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
-import { Effect } from 'effect';
-
+import { validEnvironment } from './env.ts';
 import { findFile, isFile, layerDirectories, listDirectory } from './files.ts';
 import { parseConfigPath } from './formats/index.ts';
 
-export type LayerKind = 'base' | 'environment' | 'local' | 'environment-local';
+import type { EnvVariables } from './env.ts';
+
+export type LayerKind = 'base' | 'environment' | 'local' | 'environment-local' | 'mounted' | 'mounted-environment';
 
 export interface LayerFile {
 	readonly file: string;
 	readonly kind: LayerKind;
 }
 
+export const allowLocal = (env: EnvVariables, environment?: string, local?: boolean) =>
+	local ?? (!env.CI && (environment === undefined || environment === 'development'));
+
 /**
- * The layer files of a base config file, in the order they apply: `app.config.yaml`, `app.<environment>.config.yaml`,
- * `app.local.config.yaml` and `app.<environment>.local.config.yaml` (`.config/app.yaml`, `.config/app.<environment>.yaml` and so
- * on in a `.config` directory). Only files that exist are listed. Environment files sit next to the base file, and local files are
- * searched next to it first, then in the project root (or its `.config` directory), see {@link layerDirectories}.
+ * The name 'local' belongs to the local layer, even when APP_ENV is set to 'local'.
  */
-export const discoverLayers = Effect.fn('discoverLayers')(function* (baseFile: string, environment?: string) {
+export const environmentFileName = (baseFile: string, environment?: string): string | undefined => {
+	const name = parseConfigPath(baseFile);
+	if (!name || !environment || !validEnvironment(environment) || environment.toLowerCase() === 'local') {
+		return undefined;
+	}
+	return `${name.stem}.${environment}${name.suffix}`;
+};
+
+export const mountedFiles = (file: string, dir: string, environment?: string): LayerFile[] => {
+	const files: LayerFile[] = [{ file: resolve(dir, basename(file)), kind: 'mounted' }];
+	const specific = environmentFileName(file, environment);
+	if (specific) files.push({ file: resolve(dir, specific), kind: 'mounted-environment' });
+	return files;
+};
+
+/**
+ * Existing packaged files in precedence order. The caller decides whether to search for local layers.
+ */
+export const discoverLayers = (baseFile: string, environment?: string, local = false): LayerFile[] => {
 	const file = resolve(baseFile);
 	const name = parseConfigPath(file);
-	if (!name) return [];
-
-	const directories = yield* layerDirectories(file);
+	if (!name || (environment !== undefined && !validEnvironment(environment))) return [];
 	const layers: LayerFile[] = [];
-	if (yield* isFile(file)) layers.push({ file, kind: 'base' });
-	if (environment) {
-		const environmentFile = join(dirname(file), `${name.stem}.${environment}${name.suffix}`);
-		if (yield* isFile(environmentFile)) layers.push({ file: environmentFile, kind: 'environment' });
+	if (isFile(file)) layers.push({ file, kind: 'base' });
+	const specific = environmentFileName(file, environment);
+	if (specific) {
+		const path = join(dirname(file), specific);
+		if (isFile(path)) layers.push({ file: path, kind: 'environment' });
 	}
-
-	const local = yield* findFile(directories, `${name.stem}.local${name.suffix}`);
-	if (local) layers.push({ file: local, kind: 'local' });
-	if (environment) {
-		const environmentLocal = yield* findFile(directories, `${name.stem}.${environment}.local${name.suffix}`);
-		if (environmentLocal) layers.push({ file: environmentLocal, kind: 'environment-local' });
-	}
-
-	return layers;
-});
-
-/**
- * The environment names that have a layer file for a base config file: every `app.<environment>.config.yaml` next to it, and
- * every `app.<environment>.local.config.yaml` where {@link discoverLayers} searches local files. Sorted.
- */
-export const discoverEnvironments = Effect.fn('discoverEnvironments')(function* (baseFile: string) {
-	const file = resolve(baseFile);
-	const name = parseConfigPath(file);
-	if (!name) return [];
-
-	const environments = new Set<string>();
-	for (const directory of yield* layerDirectories(file)) {
-		for (const entry of yield* listDirectory(directory)) {
-			if (!entry.startsWith(`${name.stem}.`) || !entry.endsWith(name.suffix)) continue;
-			const middle = entry.slice(name.stem.length + 1, -name.suffix.length);
-			const local = middle.endsWith('.local');
-			const environment = local ? middle.slice(0, -'.local'.length) : middle;
-			if (!local && directory !== dirname(file)) continue;
-			if (/^[^.]+$/u.test(environment) && environment !== 'local') environments.add(environment);
+	if (local) {
+		const directories = layerDirectories(file);
+		const general = findFile(directories, `${name.stem}.local${name.suffix}`);
+		if (general) layers.push({ file: general, kind: 'local' });
+		if (environment) {
+			const path = findFile(directories, `${name.stem}.${environment}.local${name.suffix}`);
+			if (path) layers.push({ file: path, kind: 'environment-local' });
 		}
 	}
-	return [...environments].toSorted((a, b) => a.localeCompare(b));
-});
+	return layers;
+};
+
+/**
+ * Only packaged environment layers can be included in server bundles.
+ */
+export const discoverEnvironments = (baseFile: string): string[] => {
+	const name = parseConfigPath(baseFile);
+	if (!name) return [];
+	const environments: string[] = [];
+	for (const entry of listDirectory(dirname(baseFile))) {
+		if (!entry.startsWith(`${name.stem}.`) || !entry.endsWith(name.suffix)) continue;
+		const environment = entry.slice(name.stem.length + 1, -name.suffix.length);
+		if (validEnvironment(environment) && environment.toLowerCase() !== 'local') environments.push(environment);
+	}
+	return environments.toSorted((a, b) => a.localeCompare(b));
+};

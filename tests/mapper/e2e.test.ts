@@ -33,7 +33,7 @@ afterAll(async () => {
 
 interface ProjectOptions {
 	readonly files?: Record<string, string>;
-	readonly mappers?: readonly { package: string; extensions: readonly string[] }[];
+	readonly mappers?: readonly { package: string; extensions?: readonly string[] }[];
 	readonly packages?: Record<string, string>;
 }
 
@@ -74,6 +74,14 @@ const usesProduction =
 	"import production from './app.production.config.yaml';\nconst max: number = production.db.pool.max;\nexport { max };\n";
 
 describe('content mapper', () => {
+	it('uses the package extension defaults with a minimal mapper entry', async () => {
+		const result = await typeCheck({
+			files: { 'index.ts': usesProduction },
+			mappers: [{ package: 'tyfigo' }],
+		});
+		expect(result).toEqual({ status: 0, output: [] });
+	});
+
 	it('types the base file and environment files', async () => {
 		const result = await typeCheck({
 			files: {
