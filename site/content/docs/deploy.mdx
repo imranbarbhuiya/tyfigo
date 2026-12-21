@@ -127,6 +127,25 @@ A server built with a bundler plugin inlines the packaged layers and still reads
 and environment variables when it starts, so one build can be deployed to every environment. See
 [Server bundles](/docs/browser-builds#server-bundles).
 
+### Bundling an app that loads a contract
+
+A contract's `new URL('./app.config.yaml', import.meta.url)` is resolved when the bundle runs, so it points next to the bundle,
+not at your `config` folder. Bundlers don't copy the config files. Either copy them to the bundle's directory, or point
+`TYFIGO_CONFIG_DIR` at them:
+
+```bash
+cp config/*.config.yaml dist/
+# or
+TYFIGO_CONFIG_DIR=config node dist/main.mjs
+```
+
+When neither exists, `load()` names the path it tried:
+
+```txt
+ConfigModuleError: Invalid config /srv/app/dist/app.config.yaml
+/srv/app/dist/app.config.yaml:1:1 - Cannot find /srv/app/dist/app.config.yaml. Copy the config files there, for example next to a bundled app, or set TYFIGO_CONFIG_DIR to the directory that has app.config.yaml. (file-not-found)
+```
+
 ## Testing
 
 `load()` takes everything a test needs as options, so a test never depends on the machine's environment or files:

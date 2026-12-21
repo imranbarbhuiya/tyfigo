@@ -77,6 +77,15 @@ export interface MergedConfig extends Omit<ResolvedConfig, 'redact'> {
 	readonly sourceAt: (path: Path) => MergeLayer | undefined;
 }
 
+/**
+ * A bundled contract resolves `new URL('./app.config.yaml', import.meta.url)` next to the bundle, so the message names the
+ * paths it tried and how to supply the file.
+ */
+const missingBase = (file: string, dir: string | undefined) =>
+	dir
+		? `Cannot find ${file} or ${resolve(dir, basename(file))}`
+		: `Cannot find ${file}. Copy the config files there, for example next to a bundled app, or set TYFIGO_CONFIG_DIR to the directory that has ${basename(file)}.`;
+
 const overrideLayer = (overrides: Readonly<Record<string, unknown>>, problems: Problem[]): MergeLayer => {
 	const file = '<overrides>';
 	const source = new SourceIndex('');
@@ -206,7 +215,7 @@ const prepare = (
 	const packaged = sources ?? discoverLayers(file, environment, local);
 	const inputs: InputLayer[] = packaged[0]?.kind === 'base' ? [...packaged, ...mounted] : mounted;
 	if (inputs[0]?.kind !== 'base' && inputs[0]?.kind !== 'mounted') {
-		problems.push(fileProblem(file, 'file-not-found', `Cannot find ${file}`));
+		problems.push(fileProblem(file, 'file-not-found', missingBase(file, dir)));
 		return empty;
 	}
 
