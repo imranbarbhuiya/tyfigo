@@ -111,7 +111,9 @@ every default and reports one the decoder rejects as an `invalid-variable` probl
 - A placeholder of a variable that is not in `env` is an `unknown-variable` problem.
 - A value the schema rejects is an `invalid-variable` problem at the placeholder.
 - A placeholder that survives the merge and has no value and no default is a `missing-variable` problem, even when the
-  variable's schema accepts `undefined`. Give it a default (`${SENTRY_DSN:-}`) when the variable may be unset.
+  variable's schema accepts `undefined`. Give it a default (`${SENTRY_DSN:-}`) when the variable may be unset, and declare
+  a schema that accepts the default: `''` is decoded too, so `z.url().optional()` rejects it, while
+  `z.union([z.literal(''), z.url()])` accepts it.
 - Variables declared in `env` but not used by the merged config are not validated.
 
 Without `env`, placeholders follow the [inferred typing rules](/docs/placeholders#whole-values-are-typed-without-a-contract).
