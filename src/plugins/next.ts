@@ -19,19 +19,22 @@ import type { NextConfig } from 'next';
  */
 export interface WithTyfigoOptions extends Omit<TyfigoPluginOptions, 'target' | 'local'> {
 	/**
-	 * Directory containing the Next.js project and its tsconfig. This is useful when `next build apps/web` runs from a
-	 * monorepo root. A typical config uses `projectDir: import.meta.dirname`.
+	 * Directory containing the Next.js project and its tsconfig, where content mappers are looked for. Defaults to the current
+	 * directory, so set it when `next build apps/web` runs from a monorepo root: `projectDir: import.meta.dirname`. If the
+	 * directory Next builds registers content mappers that weren't found here, the build fails and says so.
 	 */
 	readonly projectDir?: string | undefined;
 	/**
 	 * `next build` type-checks without `--runExternalCode`, which fails with TS18068 when the tsconfig registers content mappers.
 	 * When this is on, Next's own check is turned off and `tsc --noEmit --runExternalCode` runs after the production compile
-	 * instead. By default it is on when the tsconfig (`typescript.tsconfigPath`, or `tsconfig.json` in the current directory)
-	 * registers content mappers. `false` keeps Next's check off for such a tsconfig without running tsc, for when CI runs
+	 * instead. By default it is on when the tsconfig (`typescript.tsconfigPath`, or `tsconfig.json`, in `projectDir`) registers
+	 * content mappers, and Next's settings are left alone otherwise. `false` keeps Next's check off for such a tsconfig without running tsc, for when CI runs
 	 * `tsc --noEmit --runExternalCode` as its own step.
 	 */
 	readonly typeCheck?: boolean | undefined;
 }
+
+const hasContentMappers = (tsconfig: string) => (contentMappers(tsconfig)?.mappers.length ?? 0) > 0;
 
 const tscPath = (projectDir: string) => {
 	const require = createRequire(join(projectDir, 'package.json'));
@@ -91,30 +94,23 @@ export const withTyfigo = (nextConfig: NextConfig = {}, options: WithTyfigoOptio
 			return nextConfig.webpack ? nextConfig.webpack(webpackConfig, context) : webpackConfig;
 		},
 	};
-	const tsconfig = resolve(projectDir, nextConfig.typescript?.tsconfigPath ?? 'tsconfig.json');
-	const hasMappers = (contentMappers(tsconfig)?.mappers.length ?? 0) > 0;
+	const tsconfigPath = nextConfig.typescript?.tsconfigPath ?? 'tsconfig.json';
+	const hasMappers = hasContentMappers(resolve(projectDir, tsconfigPath));
 	const runTsc = check ?? hasMappers;
-	if (!runTsc && !hasMappers && configuredProjectDir === undefined) return config;
-
-	// Next's own check can't run content mappers.
-	const typescript = { ...nextConfig.typescript, ignoreBuildErrors: true };
-	if (check === false) return { ...config, typescript };
+	// Installed for every build: when the mappers sit under the directory Next builds but not under `projectDir`, Next's own
+	// check is still on and fails with TS18068, so say why first.
 	const runAfterProductionCompile = async (metadata: { readonly projectDir: string; readonly distDir: string }) => {
 		await nextConfig.compiler?.runAfterProductionCompile?.(metadata);
-		const metadataTsconfig = resolve(metadata.projectDir, nextConfig.typescript?.tsconfigPath ?? 'tsconfig.json');
-		if (!hasMappers && (contentMappers(metadataTsconfig)?.mappers.length ?? 0) > 0) {
+		const built = resolve(metadata.projectDir, tsconfigPath);
+		if (!hasMappers && !runTsc && hasContentMappers(built)) {
 			throw new Error(
-				`Next.js found content mappers in ${metadataTsconfig}, but withTyfigo did not. Set projectDir to the directory containing that tsconfig, for example projectDir: import.meta.dirname.`,
+				`${built} registers content mappers, but withTyfigo looked for them in ${projectDir}, so Next's own type check is still on and fails on them. Pass the Next project's directory as projectDir, for example withTyfigo(config, { projectDir: import.meta.dirname }).`,
 			);
 		}
 		if (runTsc) await typeCheck(metadata.projectDir, nextConfig.typescript?.tsconfigPath);
 	};
-	if (!runTsc) {
-		return {
-			...config,
-			typescript,
-			compiler: { ...nextConfig.compiler, runAfterProductionCompile },
-		};
-	}
-	return { ...config, typescript, compiler: { ...nextConfig.compiler, runAfterProductionCompile } };
+	const compiler = { ...nextConfig.compiler, runAfterProductionCompile };
+	if (!hasMappers && !runTsc) return { ...config, compiler };
+	// Next's own check can't run content mappers.
+	return { ...config, typescript: { ...nextConfig.typescript, ignoreBuildErrors: true }, compiler };
 };

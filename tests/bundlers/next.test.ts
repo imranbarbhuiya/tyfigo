@@ -172,10 +172,25 @@ describe('next build with a content mapper in tsconfig.json', () => {
 });
 
 describe('withTyfigo', () => {
-	it('leaves the Next.js type check alone by default', () => {
-		const config = withTyfigo({ typescript: { tsconfigPath: 'tsconfig.app.json' } });
+	it('leaves the Next.js type check alone by default', async () => {
+		const runAfterProductionCompile = vi.fn();
+		const config = withTyfigo({
+			typescript: { tsconfigPath: 'tsconfig.app.json' },
+			compiler: { runAfterProductionCompile },
+		});
 		expect(config.typescript).toEqual({ tsconfigPath: 'tsconfig.app.json' });
-		expect(config.compiler).toBeUndefined();
+		const metadata = { projectDir: repository, distDir: '.next' };
+		await config.compiler?.runAfterProductionCompile?.(metadata);
+		expect(runAfterProductionCompile).toHaveBeenCalledWith(metadata);
+	});
+
+	it('leaves the Next.js type check alone for a projectDir without content mappers', async () => {
+		const project = await makeProject({ 'tsconfig.json': '{ "compilerOptions": { "strict": true } }' });
+		const config = withTyfigo({}, { projectDir: project });
+		expect(config.typescript).toBeUndefined();
+		await expect(
+			config.compiler?.runAfterProductionCompile?.({ projectDir: project, distDir: '.next' }),
+		).resolves.toBeUndefined();
 	});
 
 	it('with typeCheck, turns off the Next.js type check and runs tsc --runExternalCode after the production compile', async () => {
@@ -199,7 +214,10 @@ describe('withTyfigo', () => {
 
 		const off = withTyfigo({ typescript }, { typeCheck: false });
 		expect(off.typescript).toEqual({ ...typescript, ignoreBuildErrors: true });
-		expect(off.compiler).toBeUndefined();
+		// Nothing runs: the tsconfig has a mapper tyfigo can't resolve, so tsc would fail.
+		await expect(
+			off.compiler?.runAfterProductionCompile?.({ projectDir: project, distDir: '.next' }),
+		).resolves.toBeUndefined();
 	});
 
 	it('resolves the mapper from projectDir when Next runs from a monorepo root', async () => {
@@ -211,11 +229,21 @@ describe('withTyfigo', () => {
 		expect(config.compiler?.runAfterProductionCompile).toBeTypeOf('function');
 	});
 
-	it('explains when Next discovers a mapper under a different projectDir', async () => {
-		const actual = await makeProject({ 'tsconfig.json': '{ "contentMappers": [{ "package": "tyfigo" }] }' });
-		const config = withTyfigo({}, { projectDir: '/tmp/tyfigo-missing-project' });
-		await expect(config.compiler?.runAfterProductionCompile?.({ projectDir: actual } as never)).rejects.toThrow(
-			'projectDir: import.meta.dirname',
+	it('explains when Next builds a directory with content mappers that withTyfigo did not see', async () => {
+		const actual = await makeProject({
+			'apps/web/tsconfig.json': '{ "contentMappers": [{ "package": "tyfigo" }] }',
+		});
+		const web = join(actual, 'apps/web');
+		const metadata = { projectDir: web, distDir: '.next' };
+		// `next build apps/web` from the root, without projectDir.
+		const config = withTyfigo();
+		expect(config.typescript).toBeUndefined();
+		await expect(config.compiler?.runAfterProductionCompile?.(metadata)).rejects.toThrow(
+			`${join(web, 'tsconfig.json')} registers content mappers, but withTyfigo looked for them in ${process.cwd()}, so Next's own type check is still on and fails on them. Pass the Next project's directory as projectDir, for example withTyfigo(config, { projectDir: import.meta.dirname }).`,
+		);
+		const other = withTyfigo({}, { projectDir: actual, typeCheck: false });
+		await expect(other.compiler?.runAfterProductionCompile?.(metadata)).rejects.toThrow(
+			`but withTyfigo looked for them in ${actual},`,
 		);
 	});
 

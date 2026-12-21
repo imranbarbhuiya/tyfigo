@@ -30,8 +30,16 @@ import { withTyfigo } from 'tyfigo/next';
 export default withTyfigo({}, { projectDir: import.meta.dirname });
 ```
 
-If the project directory used by Next contains a tsconfig with content mappers but `withTyfigo` was configured against a
-different directory, the post-compile check fails and names this option.
+Without `projectDir`, `withTyfigo` looks for content mappers in the current directory. If the directory Next builds has a
+tsconfig with content mappers that `withTyfigo` didn't see there, Next's own check would fail with TS18068. With the App
+Router, which checks types after the compile, the build fails before that check with a message that names `projectDir` (the
+Pages Router checks types first, so it shows TS18068):
+
+```txt
+Error: /repo/apps/web/tsconfig.json registers content mappers, but withTyfigo looked for them in /repo, so Next's own type check is still on and fails on them. Pass the Next project's directory as projectDir, for example withTyfigo(config, { projectDir: import.meta.dirname }).
+```
+
+A `projectDir` whose tsconfig has no content mappers leaves Next's type check settings alone.
 
 ## Server and client config
 
@@ -89,8 +97,8 @@ fails:
 tsconfig.json(20,2): error TS18068: Content mappers require the '--runExternalCode' command line flag to be enabled.
 ```
 
-So when the tsconfig (`typescript.tsconfigPath`, or `tsconfig.json` in the directory `next` runs in) registers content
-mappers, directly or through `extends`, `withTyfigo` turns Next's check off (`typescript.ignoreBuildErrors`) and runs
+So when the tsconfig (`typescript.tsconfigPath`, or `tsconfig.json`, in `projectDir`, which defaults to the directory `next`
+runs in) registers content mappers, directly or through `extends`, `withTyfigo` turns Next's check off (`typescript.ignoreBuildErrors`) and runs
 `tsc --noEmit --runExternalCode` on that tsconfig after the production compile. The build fails when tsc reports errors. The
 [next example](https://github.com/imranbarbhuiya/tyfigo/tree/main/examples/next) uses this.
 
