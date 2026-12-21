@@ -13,6 +13,7 @@ export type {
 	ResolveOptions,
 	Span,
 } from './core/index.ts';
+export type * from './contract/types.ts';
 export { ConfigValidationError } from './schema.ts';
 export type {
 	ConfigIssue,

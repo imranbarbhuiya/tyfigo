@@ -1,0 +1,258 @@
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+
+import { processEnv } from '../../src/core/env.ts';
+import { ConfigModuleError, ConfigValidationError, defineConfig } from '../../src/index.ts';
+import { configSource } from '../../src/runtime/source.ts';
+import { makeProject } from '../helpers.ts';
+
+import type { ConfigSource } from '../../src/index.ts';
+import type { StandardSchemaV1 } from '@standard-schema/spec';
+
+const secret = 'sentinel-secret-93be10';
+
+/**
+ * Rejects every value and repeats it in the message, like a careless custom validator.
+ */
+const echo: StandardSchemaV1<string, string> = {
+	'~standard': {
+		version: 1,
+		vendor: 'test',
+		validate: (value) => ({ issues: [{ message: `rejected ${String(value)}` }] }),
+	},
+};
+
+const asynchronous: StandardSchemaV1<unknown, unknown> = {
+	'~standard': { version: 1, vendor: 'test', validate: async (value) => ({ value }) },
+};
+
+const files = {
+	'package.json': '{ "type": "module" }',
+	'config/app.config.yaml': [
+		'name: app',
+		'server:',
+		'  host: localhost',
+		'  port: ${PORT:-3000}',
+		'  url: http://${HOST:-localhost}:8080',
+		'tags: ${TAGS:-a,b}',
+		'',
+	].join('\n'),
+	'config/app.production.config.yaml': 'server:\n  host: 0.0.0.0\n',
+	'.env': 'PORT=4000\n',
+};
+
+const errorOf = (load: () => unknown): Error => {
+	try {
+		load();
+	} catch (error) {
+		return error as Error;
+	}
+	throw new Error('Expected the load to throw');
+};
+
+const codes = (error: Error) => (error as ConfigModuleError).problems.map((problem) => problem.code);
+
+afterEach(() => {
+	vi.unstubAllEnvs();
+});
+
+const env = { PORT: z.coerce.number().int(), HOST: z.string(), TAGS: z.string().transform((text) => text.split(',')) };
+
+describe('defineConfig', () => {
+	it('resolves the layers, decodes declared variables and returns a frozen value with its source', async () => {
+		const root = await makeProject(files);
+		const contract = defineConfig({ file: join(root, 'config/app.config.yaml'), env });
+		const config = contract.loadSync({ environment: 'production', env: { PORT: '8080' } });
+		expect(config).toEqual({
+			name: 'app',
+			server: { host: '0.0.0.0', port: 8_080, url: 'http://localhost:8080' },
+			tags: ['a', 'b'],
+		});
+		expect(Object.isFrozen(config)).toBe(true);
+		expect(Object.isFrozen((config as { tags: string[] }).tags)).toBe(true);
+		const source = (config as { [configSource]?: ConfigSource })[configSource];
+		expect(source?.environment).toBe('production');
+		expect(source?.layers).toEqual([
+			join(root, 'config/app.config.yaml'),
+			join(root, 'config/app.production.config.yaml'),
+		]);
+		expect(source?.position(['server', 'host'])).toMatchObject({ line: 2, column: 9 });
+	});
+
+	it('accepts a file URL and rejects a relative path', async () => {
+		const root = await makeProject(files);
+		const contract = defineConfig({ file: pathToFileURL(join(root, 'config/app.config.yaml')) });
+		expect(contract.file).toBe(join(root, 'config/app.config.yaml'));
+		expect(() => defineConfig({ file: 'config/app.config.yaml' })).toThrow(TypeError);
+	});
+
+	it('decodes a default through the variable schema and leaves embedded placeholders as strings', async () => {
+		const root = await makeProject(files);
+		const contract = defineConfig({ file: join(root, 'config/app.config.yaml'), env });
+		const config = contract.loadSync({ env: { HOST: 'example.com' }, envFiles: false });
+		expect(config).toMatchObject({ server: { port: 3_000, url: 'http://example.com:8080' } });
+	});
+
+	it('reads .env files unless envFiles is false, without reading or writing process.env', async () => {
+		const root = await makeProject(files);
+		vi.stubEnv('PORT', '5000');
+		const before = processEnv();
+		const contract = defineConfig({ file: join(root, 'config/app.config.yaml'), env });
+		expect(contract.loadSync({ env: {} })).toMatchObject({ server: { port: 4_000 } });
+		expect(contract.loadSync({ env: {}, envFiles: false })).toMatchObject({ server: { port: 3_000 } });
+		expect(contract.loadSync({ envFiles: false })).toMatchObject({ server: { port: 5_000 } });
+		expect(processEnv()).toEqual(before);
+	});
+
+	it('loads different environments in one process', async () => {
+		const root = await makeProject(files);
+		const contract = defineConfig({
+			file: join(root, 'config/app.config.yaml'),
+			environments: ['test', 'production'],
+		});
+		const options = { env: {}, envFiles: false };
+		expect(contract.loadSync({ ...options, environment: 'production' })).toMatchObject({
+			server: { host: '0.0.0.0' },
+		});
+		expect(contract.loadSync({ ...options, environment: 'test' })).toMatchObject({ server: { host: 'localhost' } });
+		expect(contract.loadSync({ env: { APP_ENV: 'production' }, envFiles: false })).toMatchObject({
+			server: { host: '0.0.0.0' },
+		});
+		const error = errorOf(() => contract.loadSync({ ...options, environment: 'staging' }));
+		expect(error).toBeInstanceOf(ConfigModuleError);
+		expect(codes(error)).toEqual(['unknown-environment']);
+	});
+
+	it('applies local layers, the mounted dir and overrides in order', async () => {
+		const root = await makeProject({
+			...files,
+			'config/app.local.config.yaml': 'name: local\nserver:\n  host: dev.local\n',
+			'mount/app.config.yaml': 'server:\n  host: mounted\n',
+		});
+		const contract = defineConfig({ file: join(root, 'config/app.config.yaml') });
+		const options = { env: {}, envFiles: false };
+		expect(contract.loadSync(options)).toMatchObject({ name: 'local', server: { host: 'dev.local' } });
+		expect(contract.loadSync({ ...options, local: false })).toMatchObject({ name: 'app' });
+		expect(contract.loadSync({ ...options, env: { CI: 'true' } })).toMatchObject({ name: 'app' });
+		expect(contract.loadSync({ ...options, dir: join(root, 'mount') })).toMatchObject({
+			name: 'local',
+			server: { host: 'mounted' },
+		});
+		expect(
+			contract.loadSync({ ...options, dir: join(root, 'mount'), overrides: { server: { host: 'override' } } }),
+		).toMatchObject({ server: { host: 'override', port: 3_000 } });
+	});
+});
+
+describe('env decoders', () => {
+	it('reports placeholders of undeclared variables', async () => {
+		const root = await makeProject(files);
+		const contract = defineConfig({ file: join(root, 'config/app.config.yaml'), env: { PORT: env.PORT } });
+		const error = errorOf(() => contract.loadSync({ env: {}, envFiles: false }));
+		expect(error.message).toContain(
+			"config/app.config.yaml:5:15 - Environment variable 'HOST' is not declared in the contract's env (unknown-variable)",
+		);
+		expect(codes(error)).toEqual(['unknown-variable', 'unknown-variable']);
+	});
+
+	it('reports an unset variable without a default, even when its schema is optional', async () => {
+		const root = await makeProject({ ...files, 'config/app.config.yaml': 'dsn: ${SENTRY_DSN}\n' });
+		const contract = defineConfig({
+			file: join(root, 'config/app.config.yaml'),
+			env: { SENTRY_DSN: z.url().optional() },
+		});
+		const error = errorOf(() => contract.loadSync({ env: {}, envFiles: false }));
+		expect(codes(error)).toEqual(['missing-variable']);
+		expect(contract.loadSync({ env: { SENTRY_DSN: 'https://sentry.example.com/1' }, envFiles: false })).toEqual({
+			dsn: 'https://sentry.example.com/1',
+		});
+	});
+
+	it('does not validate declared variables the config does not use', async () => {
+		const root = await makeProject(files);
+		const contract = defineConfig({ file: join(root, 'config/app.config.yaml'), env: { ...env, UNUSED: echo } });
+		expect(contract.loadSync({ env: { UNUSED: secret }, envFiles: false })).toMatchObject({ name: 'app' });
+	});
+
+	it('never prints the value of a variable that fails to decode', async () => {
+		const root = await makeProject(files);
+		const contract = defineConfig({ file: join(root, 'config/app.config.yaml'), env: { ...env, PORT: echo } });
+		const error = errorOf(() => contract.loadSync({ env: { PORT: secret }, envFiles: false }));
+		expect(error).toBeInstanceOf(ConfigModuleError);
+		expect(codes(error)).toEqual(['invalid-variable']);
+		expect(error.message).toContain(
+			"config/app.config.yaml:4:9 - Environment variable 'PORT' is invalid: rejected [redacted] (invalid-variable)",
+		);
+		expect(error.message).not.toContain(secret);
+	});
+});
+
+describe('schemas', () => {
+	const schema = z.object({
+		name: z.string(),
+		server: z.object({ host: z.string(), port: z.number(), url: z.string() }),
+		tags: z.array(z.string()),
+		extra: z.boolean().default(false),
+	});
+
+	it('merges leniently with a schema and strictly without one', async () => {
+		const root = await makeProject({
+			...files,
+			'config/app.production.config.yaml': 'server:\n  host: [a, b]\nextra: true\n',
+		});
+		const file = join(root, 'config/app.config.yaml');
+		const options = { environment: 'production', env: {}, envFiles: false };
+		const strict = errorOf(() => defineConfig({ file, env }).loadSync(options));
+		expect(codes(strict)).toEqual(['type-mismatch', 'unknown-key']);
+
+		const lenient = errorOf(() => defineConfig({ file, env, schema }).loadSync(options));
+		expect(lenient).toBeInstanceOf(ConfigValidationError);
+		expect(lenient.message).toMatch(/production\.config\.yaml:2:9 - server\.host: Invalid input: expected string/u);
+	});
+
+	it('validates the decoded value and returns the schema output', async () => {
+		const root = await makeProject(files);
+		const contract = defineConfig({ file: join(root, 'config/app.config.yaml'), env, schema });
+		const config = await contract.load({ env: {}, envFiles: false });
+		expect(config.extra).toBe(false);
+		expect(config.server.port).toBe(3_000);
+		expect(Object.isFrozen(config.server)).toBe(true);
+		expect((config as { [configSource]?: ConfigSource })[configSource]?.file).toBe(contract.file);
+	});
+
+	it('redacts substituted values in schema issues', async () => {
+		const root = await makeProject(files);
+		const contract = defineConfig({
+			file: join(root, 'config/app.config.yaml'),
+			env,
+			schema: z.object({
+				server: z.object({
+					url: z.string().startsWith('https://', { error: (issue) => `bad url ${String(issue.input)}` }),
+				}),
+			}),
+		});
+		const error = errorOf(() => contract.loadSync({ env: { HOST: secret }, envFiles: false }));
+		expect(error).toBeInstanceOf(ConfigValidationError);
+		expect(error.message).toContain('server.url: bad url http://[redacted]:8080');
+		expect(error.message).not.toContain(secret);
+	});
+
+	it('allows asynchronous schemas only in load', async () => {
+		const root = await makeProject(files);
+		const file = join(root, 'config/app.config.yaml');
+		const options = { env: {}, envFiles: false };
+		expect(() => defineConfig({ file, schema: asynchronous }).loadSync(options)).toThrow(
+			new TypeError(`The schema for the config ${file} validates asynchronously. Use load() instead.`),
+		);
+		await expect(defineConfig({ file, schema: asynchronous }).load(options)).resolves.toMatchObject({
+			name: 'app',
+		});
+
+		const asyncEnv = defineConfig({ file, env: { ...env, PORT: asynchronous } });
+		expect(() => asyncEnv.loadSync(options)).toThrow(TypeError);
+		await expect(asyncEnv.load(options)).resolves.toMatchObject({ server: { port: '3000' } });
+	});
+});

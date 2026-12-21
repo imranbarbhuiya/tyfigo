@@ -13,6 +13,9 @@ import { makeProject } from '../helpers.ts';
 
 export type Entry = 'client' | 'server' | 'bad' | 'plain';
 
+const requireBanner =
+	"import { createRequire as __tyfigoCreateRequire } from 'node:module';\nconst require = __tyfigoCreateRequire(import.meta.url);";
+
 const runtimeDirectory = { path: '' };
 
 /**
@@ -30,9 +33,7 @@ export const useRuntime = (): { readonly path: string } => {
 			platform: 'node',
 			format: 'esm',
 			mainFields: ['module', 'main'],
-			banner: {
-				js: "import { createRequire as __tyfigoCreateRequire } from 'node:module';\nconst require = __tyfigoCreateRequire(import.meta.url);",
-			},
+			banner: { js: requireBanner },
 			outfile: runtime.path,
 			logLevel: 'silent',
 		});
@@ -75,6 +76,10 @@ export const usePackage = (): { readonly path: string } => {
 					],
 					bundle: true,
 					platform: condition === 'browser' ? 'browser' : 'node',
+					// The core's CommonJS dependencies need `require`, and jsonc-parser's UMD `main` cannot be bundled.
+					...(condition === 'browser'
+						? {}
+						: { mainFields: ['module', 'main'], banner: { js: requireBanner } }),
 					format: 'esm',
 					outfile: join(pkg.path, target),
 					logLevel: 'silent',

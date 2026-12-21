@@ -33,8 +33,26 @@ export default defineConfig({
 			rules: { 'node-js/no-process-env': 0 },
 		},
 		{
-			files: ['src/core/**', 'src/runtime/**', 'src/plugins/**', 'src/index.ts', 'src/index.browser.ts'],
+			files: [
+				'src/core/**',
+				'src/runtime/**',
+				'src/plugins/**',
+				'src/contract/**',
+				'src/cli/**',
+				'src/index.ts',
+				'src/index.browser.ts',
+			],
 			rules: { 'node/no-sync': 0 },
+		},
+		{
+			// The bin entry is built to dist/cli.mjs.
+			files: ['src/cli.ts'],
+			rules: { 'node-js/hashbang': 0 },
+		},
+		{
+			// Config templates contain placeholders.
+			files: ['src/cli/init.ts'],
+			rules: { 'no-template-curly-in-string': 0 },
 		},
 		{
 			files: ['tests/**'],

@@ -14,6 +14,8 @@ export type {
 	ResolveOptions,
 	Span,
 } from './core/index.ts';
+export * from './contract/index.ts';
+export { ConfigModuleError } from './runtime/resolve.ts';
 export { ConfigValidationError } from './schema.ts';
 export type {
 	ConfigIssue,
