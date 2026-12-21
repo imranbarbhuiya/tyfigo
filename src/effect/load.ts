@@ -1,6 +1,6 @@
 import { Context, Layer, Data, Effect, Schema, SchemaIssue } from 'effect';
 
-import { ConfigValidationError, configOptions, validateStandard, validationIssues } from '../schema.ts';
+import { ConfigValidationError, configOptions, redactedError, validateStandard, validationIssues } from '../schema.ts';
 
 import type { ConfigIssue, LooseInput, SchemaInput, SchemaOutput, ValidateOptions } from '../schema.ts';
 import type { StandardSchemaV1 } from '@standard-schema/spec';
@@ -49,7 +49,17 @@ export const decode = <S extends EffectConfigSchema>(
 		const issues = validationIssues(result, options);
 		if (result.issues || issues.length > 0) return yield* new ConfigError({ subject: options.subject, issues });
 		return result.value;
-	}) as Effect.Effect<SchemaOutput<S>, ConfigError, SchemaServices<S>>;
+	}).pipe(
+		// A schema that throws dies with the raw error, which may hold the input. It fails with the redacted message instead.
+		Effect.catchDefect((defect) =>
+			Effect.fail(
+				new ConfigError({
+					subject: options.subject,
+					issues: [{ path: [], message: redactedError(defect, options).message }],
+				}),
+			),
+		),
+	) as Effect.Effect<SchemaOutput<S>, ConfigError, SchemaServices<S>>;
 
 /**
  * Validates a config import (or any value) with a Standard Schema or an Effect Schema. Effect Schemas are decoded by

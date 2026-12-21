@@ -1,11 +1,13 @@
 import { join } from 'node:path';
 import { inspect } from 'node:util';
 
+import { Effect, Schema } from 'effect';
 import * as v from 'valibot';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { createRedactor } from '../../src/core/redact.ts';
+import { loadEnv as loadEnvEffect } from '../../src/effect.ts';
 import { ConfigModuleError, defineConfig, loadConfig, loadEnv, loadEnvAsync } from '../../src/index.ts';
 import { resolveConfigModule } from '../../src/runtime/resolve.ts';
 import { imports, tyfigo } from '../cli/helpers.ts';
@@ -204,6 +206,20 @@ describe('loadEnv', () => {
 		const error = thrown(() => loadEnv(custom, env({ TOKEN: long })));
 		expect((error as Error).message).toBe('failed [redacted]');
 		expect(Object.keys(error as object)).toEqual([]);
+		expectNoSecret(surfaces(error));
+	});
+
+	it('redacts a defect of an Effect Schema', async () => {
+		const schema = Schema.Struct({
+			TOKEN: Schema.String.check(
+				Schema.makeFilter((value) => {
+					throw new Error(`thrown ${value}`);
+				}),
+			),
+		});
+		const error = await Effect.runPromise(Effect.flip(loadEnvEffect(schema, env({ TOKEN: long }))));
+		expect(error._tag).toBe('ConfigValidationError');
+		expect(error.message).toContain('thrown [redacted]');
 		expectNoSecret(surfaces(error));
 	});
 });
