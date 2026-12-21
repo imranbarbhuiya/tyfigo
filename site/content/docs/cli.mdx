@@ -49,7 +49,9 @@ Without `--dotenv` and `--process-env`, `check` reads no `.env` file and no envi
 - checks that every placeholder names a variable declared in the contract's `env`;
 - substitutes the defaults of `${NAME:-default}` and decodes them;
 - leaves other placeholders unresolved and counts them as unchecked;
-- when nothing else failed, validates with the schema, skipping issues at the unchecked paths.
+- when nothing else failed, validates with the schema. The unchecked values are left out of what the schema sees, so a
+  transform such as `z.string().transform((url) => new URL(url))` never runs on a `${API_URL}` placeholder, and issues at the
+  unchecked paths are skipped.
 
 It needs no secrets and doesn't read `TYFIGO_CONFIG_DIR`, so it checks exactly what is in the repository.
 

@@ -110,6 +110,36 @@ describe('tyfigo check, structural', () => {
 		expect(schema.status).toBe(1);
 	});
 
+	it('keeps unresolved placeholders away from schema transforms', async () => {
+		const root = await makeProject({
+			'package.json': '{ "type": "module" }',
+			'config/app.ts': `import { defineConfig } from '${imports.tyfigo}';
+import { z } from '${imports.zod}';
+
+export default defineConfig({
+	file: new URL('./app.config.yaml', import.meta.url),
+	schema: z.object({
+		api: z.object({ url: z.string().transform((url) => new URL(url)), key: z.string().optional() }),
+		links: z.array(z.string().transform((url) => new URL(url))),
+		port: z.number(),
+	}),
+});
+`,
+			'config/app.config.yaml':
+				'api:\n  url: ${API_URL}\n  key: ${API_KEY}\nlinks: [https://example.org, "${LINK}"]\nport: oops\n',
+		});
+		const result = tyfigo(['check', 'config/app.ts'], root);
+		expect(result.stdout).toBe(
+			[
+				'config/app.config.yaml:5:7 [schema] port: Invalid input: expected number, received string',
+				'fail config/app.ts (no environment): 1 problem, 3 values unchecked',
+				'Unchecked values come from environment variables without a default. Check them with --dotenv or --process-env.',
+				'',
+			].join('\n'),
+		);
+		expect(result.status).toBe(1);
+	});
+
 	it('decodes defaults through the variable schema', async () => {
 		const root = await makeProject({
 			...fixture,

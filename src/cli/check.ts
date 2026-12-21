@@ -6,6 +6,7 @@ import { UsageError } from './contracts.ts';
 import { evaluate, runAsync } from '../contract/evaluate.ts';
 import { processEnv } from '../core/env.ts';
 import { readText } from '../core/files.ts';
+import { isPlainObject } from '../core/placeholders.ts';
 import { formatPath } from '../core/positions.ts';
 import { toStandardSchema } from '../effect/standard.ts';
 import { sourceOf } from '../runtime/resolve.ts';
@@ -54,6 +55,21 @@ const fromProblem = (problem: Problem): Diagnostic => ({
 const startsWith = (path: readonly PropertyKey[], prefix: Path) =>
 	prefix.length <= path.length && prefix.every((segment, index) => String(path[index]) === String(segment));
 
+/**
+ * A copy of `value` without the value at `path`: an object loses the key, and an array item becomes `undefined`.
+ */
+const omit = (value: unknown, path: Path): unknown => {
+	const [key, ...rest] = path;
+	if (key === undefined) return undefined;
+	if (Array.isArray(value)) return value.map((item, index) => (index === key ? omit(item, rest) : item));
+	if (!isPlainObject(value)) return value;
+	return Object.fromEntries(
+		Object.entries(value).flatMap(([name, item]) =>
+			name === key ? (rest.length === 0 ? [] : [[name, omit(item, rest)]]) : [[name, item]],
+		),
+	);
+};
+
 function* checkSteps(contract: LoadedContract, options: EvaluateOptions): Steps<Omit<CheckResult, 'contract'>> {
 	const evaluation = yield* evaluate(contract, options);
 	const diagnostics = evaluation.problems.map(fromProblem);
@@ -62,7 +78,8 @@ function* checkSteps(contract: LoadedContract, options: EvaluateOptions): Steps<
 		const source = sourceOf(resolved);
 		const result = yield {
 			schema: toStandardSchema(contract.schema),
-			value: evaluation.value,
+			// An unresolved placeholder would reach the schema's transforms, which may throw on it (new URL('${API_URL}')).
+			value: unchecked.reduce(omit, evaluation.value),
 			options: { subject: `config ${contract.file}`, source, redact: resolved.redact },
 		};
 		for (const issue of result.issues ?? []) {
