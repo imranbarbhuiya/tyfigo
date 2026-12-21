@@ -226,10 +226,27 @@ const bundledServerModule = (file: string, options: LoadOptions): LoadResult => 
 };
 
 /**
+ * A config import names a base file. The content mapper reads the first dot-separated part of a name as the base, so a dotted
+ * name would be typed as another file's layer: `my.app.config.yaml` as the `app` layer of `my.config.yaml`.
+ */
+const dottedBase = (file: string): Problem | undefined => {
+	const name = parseConfigPath(file);
+	if (!name?.stem.includes('.')) return undefined;
+	const [base = ''] = name.stem.split('.');
+	return fileProblem(
+		file,
+		'unsupported-file',
+		`A config import names a base file, and a base file's name can't contain dots: ${basename(file)} reads as a layer of ${base}${name.suffix}. Import the base file, rename this one (for example ${name.stem.replaceAll('.', '-')}${name.suffix}), or load it through a contract.`,
+	);
+};
+
+/**
  * Generates the JavaScript for a config import. Loaders fail on any reported problems.
  */
 export const load = (path: string, options: LoadOptions): LoadResult => {
 	const file = resolve(path);
+	const dotted = dottedBase(file);
+	if (dotted) return { code: failingCode(file, [dotted]), problems: [dotted], watchFiles: [file] };
 	const bundled = options.target === 'server' && options.bundle;
 	const environment = bundled ? options.environment : selectEnvironment(processEnv(), options.environment);
 	if (environment !== undefined && !validEnvironment(environment)) {

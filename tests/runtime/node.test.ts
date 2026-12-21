@@ -34,6 +34,19 @@ describe('node --import tyfigo/register', () => {
 		expect(JSON.parse(result.stdout)).toEqual(merged);
 	});
 
+	it('rejects a base file name with dots, which the content mapper reads as a layer', async () => {
+		const root = await makeProject({
+			...fixture,
+			'config/my.app.config.yaml': 'port: 3000\n',
+			'dotted.ts': "import config from './config/my.app.config.yaml';\nconsole.log(config);\n",
+		});
+		const result = run('node', ['--import', register, 'dotted.ts'], root);
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain(
+			"A config import names a base file, and a base file's name can't contain dots: my.app.config.yaml reads as a layer of my.config.yaml. Import the base file, rename this one (for example my-app.config.yaml), or load it through a contract. (unsupported-file)",
+		);
+	});
+
 	it('requires a config file from CommonJS', async () => {
 		const root = await makeProject({
 			...fixture,

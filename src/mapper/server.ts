@@ -1,8 +1,10 @@
 import { dirname, resolve } from 'node:path';
 import process from 'node:process';
 
-import { configFileRole, generateTypes } from './generate.ts';
+import { generateTypes } from './generate.ts';
 import { RpcError, RpcErrorCode } from './rpc.ts';
+
+import { parseConfigPath } from '../core/formats/index.ts';
 
 import type { RpcHandler } from './rpc.ts';
 
@@ -55,6 +57,23 @@ const projectOptions = (
 };
 
 /**
+ * The base file `file` layers on among the files with a contract: `file` itself, or the base whose name it extends with a layer,
+ * so a contract's base file name may contain dots (`my.app.config.yaml`, with `my.app.production.config.yaml`).
+ */
+const contractBase = (file: string, contracts: ReadonlyMap<string, string>): string | undefined => {
+	if (contracts.has(file)) return file;
+	const name = parseConfigPath(file);
+	let found: { readonly file: string; readonly stem: string } | undefined;
+	for (const base of contracts.keys()) {
+		const baseName = parseConfigPath(base);
+		if (!name || !baseName || dirname(base) !== dirname(file) || baseName.suffix !== name.suffix) continue;
+		const longer = !found || baseName.stem.length > found.stem.length;
+		if (name.stem.startsWith(`${baseName.stem}.`) && longer) found = { file: base, stem: baseName.stem };
+	}
+	return found?.file;
+};
+
+/**
  * A content mapper for TypeScript's `contentMappers`. Project options are keyed by the protocol's project handle because one
  * mapper process can serve several tsconfigs at once.
  */
@@ -78,10 +97,13 @@ export const createServer = (): RpcHandler => {
 				}
 				{
 					const file = resolve(params.fileName);
-					const role = configFileRole(file);
-					const state = projects.get(params.projectHandle);
-					const contract = role ? state?.contracts.get(resolve(dirname(file), role.base)) : undefined;
-					return generateTypes(file, params.content, contract ? { contract } : undefined);
+					const contracts = projects.get(params.projectHandle)?.contracts;
+					const base = contracts && contractBase(file, contracts);
+					return generateTypes(
+						file,
+						params.content,
+						base ? { base, contract: contracts.get(base) } : undefined,
+					);
 				}
 			case 'closeProject':
 				if (isRecord(params)) projects.delete(params.projectHandle);

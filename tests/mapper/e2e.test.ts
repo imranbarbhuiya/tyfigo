@@ -626,4 +626,45 @@ describe('content mapper', () => {
 			});
 		});
 	});
+
+	it('reads a dotted base file name from the contracts option', async () => {
+		const result = await typeCheck({
+			files: {
+				'app.ts': contract.replace("'/project/app.config.yaml'", "'/project/my.app.config.yaml'"),
+				'my.app.config.yaml': 'mode: development\nport: 3000\n',
+				'my.app.production.config.yaml': 'mode: staging\n',
+				'index.ts': [
+					"import config from './my.app.config.yaml';",
+					"import production from './my.app.production.config.yaml';",
+					'export const port: number = config.port;',
+					"export const mode: 'development' | 'production' = production.mode;",
+					'',
+				].join('\n'),
+			},
+			include: ['*.ts', '*.yaml'],
+			mappers: [{ package: 'tyfigo', extensions, options: { contracts: { 'my.app.config.yaml': 'app.ts' } } }],
+			packages: { zod: join(root, 'node_modules/zod') },
+		});
+		expect(result.status).toBe(2);
+		expect(result.output).toEqual([
+			expect.stringMatching(
+				/^my\.app\.production\.config\.yaml\(1,1\): error TS2322: Type '"staging"' is not assignable to type /u,
+			),
+		]);
+	});
+
+	it('explains a dotted base file name without a contract', async () => {
+		const result = await typeCheck({
+			files: {
+				'my.app.config.yaml': 'port: 3000\n',
+				'index.ts': "import config from './my.app.config.yaml';\nexport { config };\n",
+			},
+		});
+		expect(result).toEqual({
+			status: 2,
+			output: [
+				`my.app.config.yaml(1,1): error TS1360: Type '"tyfigo1003: Cannot read my.config.yaml, the base file that my.app.config.yaml layers on. Base file names can't contain dots unless the mapper's contracts option names them."' does not satisfy the expected type 'never'.`,
+			],
+		});
+	});
 });

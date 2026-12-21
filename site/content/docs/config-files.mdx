@@ -21,6 +21,12 @@ The part before `.config` is the stem. Every file that shares a stem is a layer 
 
 A contract's `file` (or a direct import) always names the base file. The other layers are found from its name.
 
+A base file's name can't contain dots: the [content mapper](/docs/type-checking) reads the first part of a name as the base,
+so `my.app.config.yaml` is the `app` layer of `my.config.yaml`. A direct import of `my.app.config.yaml` fails with an
+`unsupported-file` problem that says so, and the mapper reports it as a missing base file. Name it `my-app.config.yaml`, or
+give it a contract and list it in the mapper's `contracts` option, which tells the mapper which file is the base:
+`my.app.production.config.yaml` is then its `production` layer.
+
 ## Order
 
 Each layer applies over the result of the ones before it:
