@@ -92,12 +92,8 @@ jobs:
         run: bun run build
 
   Examples:
-    name: Example (${{ matrix.example }})
+    name: Examples
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        example: [node, bun, nub, vite, next, esbuild, webpack, rspack, jest, effect, config-dir]
     env:
       NEXT_TELEMETRY_DISABLED: 1
     steps:
@@ -117,12 +113,18 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Build tyfigo
         run: bun run build
-      - name: Typecheck
-        working-directory: examples/${{ matrix.example }}
-        run: bun run typecheck --pretty false
-      - name: Check
-        working-directory: examples/${{ matrix.example }}
-        run: bun run check
+      - name: Typecheck and run each example
+        run: |
+          failed=0
+          for example in node bun nub vite next esbuild webpack rspack jest effect config-dir; do
+            echo "::group::Example ($example)"
+            if ! (cd "examples/$example" && bun run typecheck --pretty false && bun run check); then
+              echo "::error::Example $example failed"
+              failed=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$failed"
 
   Site:
     name: Site
